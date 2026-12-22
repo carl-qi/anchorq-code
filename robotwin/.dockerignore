@@ -1,0 +1,14 @@
+# Build context of runtime/Dockerfile, which is this directory (robotwin/).
+# Only the package, its configs and the runtime files go into the image; run
+# outputs, checkpoints, W&B files, local environments, tests and the launcher
+# stay out. A new top-level file the image needs must be added here.
+*
+!pyproject.toml
+!robotwin_benchmark
+!configs
+!runtime
+**/__pycache__
+**/*.py[cod]
+**/*.orig
+**/*.rej
+**/*~

@@ -1,0 +1,8 @@
+# Run outputs: seed manifests, evaluation episodes, RL runs, checkpoints and videos
+# (the default output root, $ROBOTWIN_ARTIFACTS, is robotwin/artifacts).
+/artifacts/
+
+# Local environments. The runtime image pins the full stack, so no lock file is
+# kept for this sub-project.
+/.venv/
+/uv.lock

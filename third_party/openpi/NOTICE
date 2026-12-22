@@ -1,0 +1,96 @@
+openpi (vendored in AnchorQ-Learning)
+=====================================
+
+This directory contains a trimmed and modified copy of openpi, the open-source
+pi0 / pi0.5 vision-language-action model code released by Physical Intelligence:
+
+    https://github.com/Physical-Intelligence/openpi
+
+openpi is licensed under the Apache License, Version 2.0; the full text is in
+the LICENSE file next to this NOTICE. This copy is distributed under the same
+license. Modified by the AnchorQ authors.
+
+
+Provenance
+----------
+
+The code here is a snapshot of the following chain of public commits plus the
+AnchorQ modifications listed below:
+
+  1. Physical-Intelligence/openpi @ 36dc3c037eb8a3921be9ecb94369d60cbf56f58f
+     (2025-03-20), the upstream base.
+
+  2. nakamotoo/openpi @ a6d2400d2534ce32e7bdf8747709b97aaef8ec04
+     "add DSRL changes" (2025-08-04): noise-conditioned
+     sample_actions(observation, *, noise, num_steps), batched Policy.infer(obs,
+     noise) and get_prefix_rep for DSRL (Wagenmaker et al., "Steering Your
+     Diffusion Policy with Latent Space Reinforcement Learning").
+
+  3. jesbu1/dsrl_openpi @ b0e3cfbfb1fb46622b4d499fbeeada95d247f4a4
+     (2025-12-12): pi0.5 support, including the pi05_libero training config.
+     This is the nearest public ancestor of this copy.
+
+  4. Modifications by the AnchorQ authors (2026), on top of (3):
+     - models/pi0.py: Pi0.flow_reverse, which integrates the learned flow
+       velocity field from data (t=0) back to noise (t=1) to map a reference
+       action chunk to its noise (flow reversal, as used by Flow Reversal
+       Steering, Tang et al., arXiv:2606.13675); the velocity evaluation is
+       factored into a velocity() helper; an optional Heun (2nd-order) solver
+       for sample_actions and flow_reverse (Euler remains the default and is
+       unchanged).
+     - policies/policy.py: Policy.reverse_flow(obs, actions, num_steps, solver),
+       which routes reference actions through the policy's input transforms
+       (normalization and padding) before flow reversal; a `solver` argument for
+       Policy.infer; jit with `solver` as a static argument.
+     - policies/libero_policy.py: batched LIBERO inputs and outputs (a batched
+       (B, H, W, C) image with B == 3 is no longer mistaken for CHW; the action
+       slice works on (H, D) and (B, H, D) chunks).
+     - models/model.py: restore_params accepts the StepMetadata object returned
+       by orbax-checkpoint >= 0.12 as well as the older dict metadata.
+
+The code changes of step (4) are shipped as
+
+    patches/0001-flow-reversal-heun-orbax-batched-libero.patch
+
+which equals `git diff b0e3cfb..<snapshot>` for these four files. The only
+other differences from that snapshot are the short "Modified ..." header
+comments added at the top of the four modified files, as required by Section
+4(b) of the Apache License, and the packaging files (pyproject.toml of this
+directory and of packages/openpi-client).
+
+Only the part of openpi that AnchorQ-Learning uses at runtime is included:
+the non-test modules of src/openpi (transforms.py and the models/, policies/,
+shared/ and training/ packages), and __init__.py, base_policy.py and
+image_tools.py of packages/openpi-client/src/openpi_client. The upstream
+serving code, examples, scripts, docs, tests, Dockerfiles, lock file and
+third_party/ directory, and the remaining openpi-client modules, are not
+included.
+
+
+Third-party notices carried over from openpi
+--------------------------------------------
+
+src/openpi/models/gemma.py, src/openpi/models/gemma_fast.py and
+src/openpi/models/siglip.py are adapted from big_vision
+(https://github.com/google-research/big_vision):
+
+    Copyright 2024 Big Vision Authors.
+    Licensed under the Apache License, Version 2.0.
+
+src/openpi/models/vit.py is adapted from the Vision Transformer code of
+google-research/vision_transformer
+(https://github.com/google-research/vision_transformer):
+
+    Copyright 2024 Google LLC.
+    Licensed under the Apache License, Version 2.0.
+
+The original license headers in those files are kept unchanged.
+
+
+Model weights and other assets
+------------------------------
+
+No model weights or tokenizers are included. The pi0.5 checkpoints (e.g.
+gs://openpi-assets/checkpoints/pi05_libero) and the PaliGemma tokenizer
+(gs://big_vision/paligemma_tokenizer.model) are downloaded at runtime from
+their public locations and are subject to their own license terms.

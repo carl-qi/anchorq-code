@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+wheels/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv*
+venv/
+
+# Local secrets (W&B API key, HF token, ...). Copy secrets.env.example instead;
+# that template does not match these patterns and stays tracked.
+secrets.env
+.env
+*.env
+
+# Local caches and per-checkout config, e.g. OPENPI_DATA_HOME, HF_HOME or
+# LIBERO_CONFIG_PATH pointed inside the repository.
+.cache/
+.libero/
+
+# Run artifacts: Hydra run dirs, W&B, logs, checkpoints, replay buffers, videos
+# and recorded demos (scripts/frs_libero_mwe.py writes to outputs/ by default).
+outputs/
+multirun/
+logs/
+wandb/
+checkpoints/
+ckpts/
+replay_buffer/
+replay_buffers/
+evaluation_videos/
+/data/
+*.out
+# Learning curves exported by scripts/export_*_curves.py (default results/my_curves/).
+/results/
+# Figures of scripts/paper_tables.py --plot figs/.
+/figs/
+# scripts/paper_tables.py --format latex > tables.tex
+/tables.tex
+
+# Stray images / videos written to the repository root (e.g. debug frames).
+# Anchored to the root so figures shipped in subdirectories stay tracked.
+/*.png
+/*.mp4
+
+# Editor, OS and local assistant state
+.DS_Store
+.idea/
+.vscode/
+.claude/

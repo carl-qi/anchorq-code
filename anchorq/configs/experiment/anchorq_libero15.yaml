@@ -1,0 +1,23 @@
+# @package _global_
+# AnchorQ (adaptive beta, adaptive sigma). LIBERO-90 15-task split.
+#
+#   python scripts/train.py +experiment=anchorq_libero15 env.task_id=<T> training.seed=<S>
+#
+# T: 13 31 35 41 43 44 49 52 69 73 74 75 78 79 81. S: 0 1 2 3.
+
+env:
+  task_id: REQUIRED
+training:
+  seed: REQUIRED
+  num_rollouts: 105000
+online_algorithm:
+  candidate_noise_sigma: 0.0
+  target_critic_reduction: mean
+  pooled_critic_features: false
+  random_prior_functions: true
+  rpf_prior_scale: 2.0
+  adaptive_beta_from_sigma_q: true
+  adaptive_sigma_from_sigma_q: true
+  particle_mode: tilt
+  particle_count: 32
+  particle_temperature: 0.3  # unused while adaptive_beta_from_sigma_q is on

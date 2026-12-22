@@ -1,0 +1,9 @@
+schema_version: 1
+status: pending_screening
+protocol: robotwin-pi05-model-card-easy-v5
+selected_tasks: []
+reason: >
+  The checkpoint model card contains only three tasks strictly inside the
+  requested 10-40 percent band. This manifest must not be populated until the
+  local pilot and independent 100-episode confirmation sweeps complete.
+

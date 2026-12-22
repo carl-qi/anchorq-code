@@ -1,0 +1,101 @@
+# AnchorQ (AdaBeta-AdaSig): particle tilting over the 37 Cartesian anchors with
+# adaptive beta and adaptive sigma. The default --training-config of
+# `robotwin-benchmark train-frs-candidate-q`. Tilting is active from the first
+# decision (no particle warm-up).
+#
+#   robotwin-benchmark train-frs-candidate-q \
+#       --training-config configs/rl_frs_candidate_q_product37_adabeta_adasigma_p10_500k_envsteps.yaml \
+#       --task <T> --seed <S> --environment-seed-start <E> --run-name <run>
+#
+# T (task index I): handover_block (0), handover_mic (1), place_cans_plasticbox (2),
+# lift_pot (3), place_can_basket (4), move_can_pot (5). S: 0 1 2 3.
+# E = 930000 + I*100000 + S*10000, as robotwin/scripts/launch.py sets it.
+# Budget: total_outer_steps counts replay transitions summed over the 4 lanes, and
+# one transition executes 30 env steps, so 17,000 transitions = 510,000 env steps.
+# Evaluation: 25 episodes from scene seed 9,000,000 every 2,000 transitions; the
+# last one runs at 16,000 transitions (480,000 env steps).
+
+schema_version: 1
+name: robotwin-frs-candidate-q-product37-adabeta-adasigma-p10-500k-envsteps
+
+task: handover_block
+seed: 0
+environment_seed_start: 930000
+# 17,000 chunk decisions * 30 actions = 510,000 low-level environment steps.
+total_outer_steps: 17000
+execution_horizon: 30
+
+anchors:
+  mode: bimanual_cartesian_ik_absolute_joint_reverse_flow
+  count: 37
+  translation_step_m: 0.08
+  reverse_flow_steps: 10
+  ik_num_seeds: 8
+  ik_position_threshold_m: 0.005
+  ik_rotation_threshold: 0.05
+
+observation:
+  dinov2_model: facebook/dinov2-small
+  dinov2_revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+  robot_state_normalization: checkpoint_mean_std
+
+rollout:
+  backend: robotwin_native
+  num_envs: 4
+
+evaluation:
+  frequency: 2000
+  num_episodes: 25
+  environment_seed_start: 9000000
+  record_video: true
+  video_episodes: 1
+  video_fps: 10
+
+algorithm:
+  buffer_capacity: 50000
+  batch_size: 16
+  learning_starts: 1000
+  updates_per_step: 10
+  learning_rate: 0.0003
+  gamma: 0.9704309672630858  # 0.999 ** 30
+  tau: 0.005
+  n_step: 1
+  prior_alpha: 0.5
+  prior_beta_start: 0.4
+  prior_beta_end: 1.0
+  prior_beta_anneal_steps: 50000
+
+  num_critics: 10
+  n_critics_to_sample: 2
+  target_critic_reduction: min
+  critic_reduction: mean
+  # RPF requires independent critic feature trunks.
+  pooled_critic_features: false
+  obs_feature_dim: 256
+  noise_feature_dim: 256
+  hidden_dim: 256
+  random_prior_functions: true
+  rpf_prior_scale: 20.0
+
+  eps_start: 1.0
+  eps_end: 0.05
+  eps_decay_steps: 5000
+  candidate_noise_sigma: 1.0
+
+  particle_mode: tilt
+  # Ten sampled particles plus the exact center per each of 37 anchors:
+  # 37 * (10 + 1) = 407 scored candidates per state.
+  particle_count: 10
+  particle_sigma: 0.3
+  # Fixed-beta fallback is beta=1/T=0.1; adaptive beta overrides it here.
+  particle_temperature: 10.0
+  particle_include_center: true
+  particle_tilt_target: true
+  adaptive_beta_from_sigma_q: true
+  adaptive_beta_sigma_floor: 0.001
+  adaptive_sigma_from_sigma_q: true
+  sigma_min: 0.05
+  sigma_max: 0.3
+
+output:
+  checkpoint_every: 2000

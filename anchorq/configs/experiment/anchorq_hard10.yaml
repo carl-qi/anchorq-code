@@ -1,0 +1,27 @@
+# @package _global_
+# AnchorQ (adaptive beta, adaptive sigma). LIBERO-90 hard-10 split, warm-start demo.
+#
+#   python scripts/train.py +experiment=anchorq_hard10 env.task_id=<T> \
+#       training.seed=<S> training.warmstart_demo_path=<stem>
+#
+# T: 1 3 18 25 36 37 49 63 69 78. S: 0 1 2 3. <stem>: one successful episode of task T,
+# recorded with scripts/frs_libero_mwe.py --task-id <T> --record-demo (the run
+# reads <stem>_raw.npz).
+
+env:
+  task_id: REQUIRED
+training:
+  seed: REQUIRED
+  num_rollouts: 105000
+  warmstart_demo_path: REQUIRED
+  warmstart_reward_offset: 0.0  # demo rewards as recorded (null: shift by -1)
+online_algorithm:
+  candidate_noise_sigma: 0.0
+  target_critic_reduction: mean
+  pooled_critic_features: false
+  random_prior_functions: true
+  rpf_prior_scale: 2.0
+  adaptive_beta_from_sigma_q: true
+  adaptive_sigma_from_sigma_q: true
+  particle_mode: tilt
+  particle_count: 32

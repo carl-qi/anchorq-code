@@ -1,0 +1,90 @@
+defaults:
+  - _self_
+  - policy@policy: mlp
+  - value_function@value_function: mlp
+  - algorithm@online_algorithm: libero_dsrl_sac
+
+# Environment configuration
+env:
+  env_name: "libero_90"
+  task_id: 57
+  use_gt_rewards: false
+  max_episode_steps: 400
+  image_keys: ["observation/image"]
+  # Optional: pin every env.reset() to init_states[<idx>]. Keep null (random
+  # init states); set it explicitly only to reproduce one demo scene.
+  pin_init_state_idx: null
+  pin_init_num_steps_wait: 10
+
+# Training configuration
+training:
+  num_envs: 1
+  # Set subproc with num_envs > 1 to batch pi0/DINO in the parent while each
+  # LIBERO simulator executes its action chunk in a worker process. Start with
+  # num_envs: 8 on an H100, then profile 4/8 before increasing further.
+  vector_backend: sync
+  # Outer decisions (one executed action chunk each), not env sub-steps.
+  num_rollouts: 50_000
+  chunk_size: null
+  seed: 0
+  load_dir: null
+  save_interval: 10000
+  # Path stem of a teleop demo saved by scripts/frs_libero_mwe.py --record-demo
+  # (e.g. "outputs/frs_mwe/demos/task3_ep0"). null disables warmstart.
+  warmstart_demo_path: null
+  # Additive offset for the demo rewards. null derives it from the demo's
+  # reward_convention: recorded LIBERO rewards (0, +1 on success) are shifted by
+  # -1 onto the online {-1, 0} convention. A number is added to every demo
+  # reward as is (the hard-10 paper presets set 0.0: those runs loaded the
+  # demo rewards unshifted).
+  warmstart_reward_offset: null
+
+# Replay buffer configuration
+buffer:
+  capacity: 100_000
+  use_success_fail_buffer: false
+  success_fail_sample_ratio: 0.5
+
+# Logging configuration
+logging:
+  wandb_project: anchorq
+  # null -> the logged-in W&B user's default entity.
+  wandb_entity: null
+  wandb_offline: false
+  wandb_name: train_dsrl_libero
+  wandb_group: null
+  wandb_log_dir_base: logs/wandb
+  log_level: "INFO"
+  # true also uploads every checkpoint under checkpoints/ (~0.2 GB each, 11 per
+  # 105,000-decision run) to W&B as an artifact. The local checkpoints are
+  # written either way.
+  log_checkpoint_artifacts: false
+
+# Algorithm configuration
+alg:
+  online_alg_name: sac
+
+# Evaluation configuration
+# eval_freq counts outer decisions: 2000 decisions (20k env steps with
+# dsrl.action_exec_len=10) matches the AnchorQ preset's eval cadence, so the
+# eval curves of both methods share an x-axis.
+eval:
+  eval_freq: 2000
+  eval_num_episodes: 25
+  eval_record_video: true
+  eval_on_first_step: true
+  eval_at_episode_boundary: false
+
+# Model configuration
+model:
+  dinov2_model: "facebook/dinov2-small"
+  image_encoder_type: "impala"
+
+# DSRL related parameters
+dsrl:
+  noise_dim: 32
+  noise_action_bound: 1.0
+  # pi0 (not pi0.5). The default preset of scripts/train_dsrl.py,
+  # dsrl_libero_config_kl_e32.yaml, overrides this with pi05_libero.
+  pi0_checkpoint: "gs://openpi-assets/checkpoints/pi0_libero/"
+  action_exec_len: 10

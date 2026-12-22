@@ -1,0 +1,185 @@
+# ==================================================================================
+# AnchorQ-Learning: AnchorQ and the DSRL baseline on LIBERO-90 (arXiv:2610.22852).
+# Install: uv sync (see README.md). LIBERO is a submodule on PYTHONPATH, not a package.
+# Packages that affect numerics or the simulator are pinned; keep the pins.
+# ==================================================================================
+[project]
+name = "anchorq-learning"
+version = "0.1.0"
+description = "AnchorQ: sample-efficient RL for policy improvement via flow-reversed action anchors (with a DSRL baseline) on LIBERO."
+readme = "README.md"
+requires-python = "==3.11.*"
+license = { file = "LICENSE" }
+authors = [{ name = "The AnchorQ Authors" }]
+keywords = [
+    "reinforcement-learning",
+    "robotics",
+    "vision-language-action",
+    "flow-matching",
+    "libero",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # --- RL core (PyTorch): critics, actors, replay buffers, DINOv2 forward pass ---
+    # PyPI's torch 2.8.0 Linux x86_64 wheel is the CUDA 12.8 build the paper runs used.
+    "torch==2.8.0",
+    "numpy==2.1.3",
+    "gymnasium==1.3.0",
+    "hydra-core==1.3.2",          # every training config is Hydra
+    "omegaconf>=2.3.0,<2.4",
+    "loguru>=0.7",
+    "tqdm>=4.67",
+    "rich>=13.0",
+    "pyyaml>=6.0",
+    "wandb>=0.23",
+    "moviepy>=2.2.1",             # required by wandb.Video for eval videos
+    "imageio>=2.37",
+    "imageio-ffmpeg>=0.5",        # mp4 writer for imageio
+    "matplotlib>=3.8",
+    # Pillow does the DINOv2 and pi0.5 image resizing, so keep the 11.x series.
+    "pillow>=11.0,<12",
+    # robosuite 1.4.0 hard-requires opencv-python. Do not add opencv-python-headless
+    # next to it: both ship the same cv2 module.
+    "opencv-python>=4.8",
+
+    # --- DINOv2 observation features (facebook/dinov2-small) ---
+    # 4.57.x still returns the slow BitImageProcessor for dinov2-small. Trained critics
+    # are sensitive to the DINO input distribution, so keep this exact series.
+    "transformers>=4.57.0,<4.58",
+    "huggingface-hub>=0.35,<1.0",
+
+    # --- LIBERO simulator (runtime dependencies of the ./LIBERO submodule) ---
+    # mujoco 3.10 changed mj_fullM() to require a 2-D destination array, which breaks
+    # robosuite 1.4.0's controllers; 3.8.1 is the version the paper runs used.
+    "mujoco==3.8.1",
+    "robosuite==1.4.0",
+    # robosuite 1.4.0 imports termcolor at module level (robosuite/utils/log_utils.py)
+    # but does not declare it as a dependency.
+    "termcolor>=3.1.0",
+    # robosuite.utils.camera_utils imports h5py at module level; robosuite 1.4.0 does
+    # not declare it either. The eval videos project the steering vectors through it
+    # (anchorq/utils/steering_visualization.py); without it they fall back to a HUD.
+    "h5py>=3.10.0",
+    # EGL headless rendering (MUJOCO_GL=egl). The rendered frames feed the DINOv2
+    # critics, so stay on the 3.1.x series the paper runs used (4.x is untested).
+    "pyopengl>=3.1.7,<4",
+    "bddl==1.0.1",
+    "easydict==1.9",
+    "cloudpickle==2.1.0",
+    "future==0.18.2",             # needed by bddl
+    "gym==0.26.2",                # LIBERO's envs/venv.py imports gym
+
+    # --- pi0.5 base policy: vendored openpi (JAX), see third_party/openpi/NOTICE ---
+    # The CUDA build of JAX is selected by the cuda12 / cuda13 dependency groups below.
+    "openpi",
+    "openpi-client",
+    "ml-dtypes>=0.5.0,<0.6",      # JAX's dtype extension; the paper runs used 0.5.x
+]
+
+[project.urls]
+Homepage = "https://anchorq-rl.com/"
+Repository = "https://github.com/carl-qi/anchorq-code"
+Paper = "https://arxiv.org/abs/2610.22852"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
+
+# ==================================================================================
+# JAX / Flax / Orbax stacks for the pi0.5 base policy. Exactly one of these groups
+# is installed; cuda12 is the default (see [tool.uv] below). The versions inside a
+# group are co-selected and must not be bumped piecemeal:
+#   - cuda12: jax 0.6.2 with flax 0.10.2 and orbax-checkpoint 0.11.1. orbax 0.11.x
+#     needs a jax that still has jax.experimental.layout.DeviceLocalLayout (< 0.7).
+#   - cuda13: the set the paper runs used on CUDA 13 machines (driver 580). jax 0.7.2 is
+#     the oldest jax with CUDA 13 wheels; flax > 0.12.0 imports a jax.extend symbol
+#     that 0.7.2 no longer has; jaxlib 0.7.2 needs cuDNN >= 9.12. The vendored openpi
+#     handles orbax >= 0.12's StepMetadata when restoring checkpoints.
+# torch 2.8.0's own CUDA 12.8 libraries coexist with either stack.
+# ==================================================================================
+[dependency-groups]
+cuda12 = [
+    "jax[cuda12]==0.6.2",
+    "jaxlib==0.6.2",
+    "flax==0.10.2",
+    "orbax-checkpoint==0.11.1",
+]
+cuda13 = [
+    "jax[cuda13]==0.7.2",
+    "jaxlib==0.7.2",
+    "flax==0.12.0",
+    "orbax-checkpoint==0.12.0",
+    "nvidia-cudnn-cu13>=9.12",
+]
+
+# ==================================================================================
+# Build system
+# ==================================================================================
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["anchorq"]
+
+[tool.hatch.build.targets.sdist]
+# Keep the LIBERO submodule and the vendored openpi (separate packages) out of
+# the sdist.
+include = [
+    "anchorq",
+    "scripts",
+    "tests",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+    "secrets.env.example",
+]
+
+# ==================================================================================
+# uv
+# ==================================================================================
+[tool.uv]
+# The simulator (EGL) and the CUDA wheels are Linux-only.
+environments = ["sys_platform == 'linux'"]
+default-groups = ["cuda12"]
+conflicts = [
+    [{ group = "cuda12" }, { group = "cuda13" }],
+]
+# No override-dependencies are needed: the vendored openpi only bounds the
+# jax/flax/orbax versions it works with (see third_party/openpi/pyproject.toml).
+
+[tool.uv.sources]
+openpi = { path = "third_party/openpi", editable = true }
+openpi-client = { path = "third_party/openpi/packages/openpi-client", editable = true }
+
+# ==================================================================================
+# Ruff
+# ==================================================================================
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# Vendored third-party code keeps its upstream style.
+extend-exclude = ["third_party", "LIBERO"]
+
+[tool.ruff.lint]
+# Pyflakes (unused imports/variables, undefined names) and syntax errors only.
+select = ["F", "E9"]
+
+# ==================================================================================
+# Pytest
+# ==================================================================================
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: end-to-end tests that build envs + models (may be slow)",
+]
+addopts = "-v --tb=short"

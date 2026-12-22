@@ -1,0 +1,121 @@
+# AnchorQ (code name: FRS candidate-Q) on LIBERO, trained with scripts/train.py.
+# Each outer decision builds one flow-reversed noise anchor per coarse action,
+#   z_c = reverse_flow(s, reference(c)),
+# and a critic ensemble scores Q(s, z_c). Behavior is epsilon-greedy over the
+# anchors, optionally refined by particle tilting around them. Targets use a
+# random subset of Polyak-averaged target critics (REDQ-style). There is no
+# entropy-trained actor.
+#
+# The online_algorithm defaults (algorithm/frs_candidate_q.yaml) are the base
+# candidate-Q configuration, not the paper's AnchorQ settings: the paper presets
+# live in configs/experiment/ and are applied on top of this file.
+
+defaults:
+  - _self_
+  - algorithm@online_algorithm: frs_candidate_q
+
+hydra:
+  run:
+    dir: outputs/${logging.wandb_name}_${now:%Y-%m-%d_%H-%M-%S}
+
+env:
+  env_name: libero_90
+  task_id: 28
+  max_episode_steps: 400
+  use_gt_rewards: true
+  dino_image_keys: ["observation/image", "observation/wrist_image"]
+  extra_keys_to_drop:
+    - prompt
+    - language
+  success_bonus_amount: 0.0
+
+  use_discrete_actions: true
+  discrete_step_scale: 1.0
+  coarse_action_space: cardinal
+  discrete_small_step_ratio: 0.5
+  discrete_rotation_step_scale: 1.0
+  include_pi0_action: true
+  # Required: a gripper toggle has no corresponding pi0 noise trajectory.
+  override_gripper: false
+  # Publishes float16 (actions, horizon, latent_dim) banks; critics cast to fp32.
+  frs_candidate_bank: true
+
+  pi0_checkpoint: gs://openpi-assets/checkpoints/pi05_libero
+  pi0_replan_steps: 10
+  pi0_flow_steps: 10
+  # FRS flow-solver for the FORWARD decode ONLY (policy latent->action, pi0.infer):
+  # "euler" (default) or "heun" (2nd-order). Reverse/candidate-gen ALWAYS stays euler
+  # (heun+latent_shrink=0.6 on the forward is calibrated to reproduce euler10).
+  frs_solver: euler
+  # Multiplicative shrink on the executed noise latent z just before the forward
+  # decode (z <- latent_shrink * z). 1.0 = no-op. Scales the whole latent vector,
+  # including the padding dims beyond the robot action.
+  latent_shrink: 1.0
+  # Required so the candidate scored by Q is exactly what pi0 executes.
+  frs_noise_sigma: 0.0
+  # Keep null (random initial states). Pinning one demo scene defeats
+  # generalization.
+  pin_init_state_idx: null
+  pin_init_num_steps_wait: 10
+
+training:
+  num_envs: 1
+  # Opt in with vector_backend: subproc and num_envs: 4. The sync path with
+  # num_envs: 1 is the default.
+  vector_backend: sync
+  # Outer decisions (one pi0 chunk of pi0_replan_steps env steps each), not
+  # MuJoCo steps.
+  num_rollouts: 50000
+  chunk_size: null
+  load_dir: null
+  save_interval: 10000
+  seed: 100
+  # Path stem (no suffix) of a recorded teleop demo. The loader appends
+  # _raw.npz and rebuilds the FRS candidate bank for every demo observation via
+  # pi0.reverse_flow (the demos store a coarse discrete_idx, not the bank).
+  warmstart_demo_path: null
+  # Additive offset for the demo rewards. null derives it from the demo's
+  # reward_convention: recorded LIBERO rewards (0, +1 on success) are shifted by
+  # -1 onto the online {-1, 0} convention. A number is added to every demo
+  # reward as is (the hard-10 paper presets set 0.0: those runs loaded the
+  # demo rewards unshifted).
+  warmstart_reward_offset: null
+  # Replay-buffer checkpointing (enables a full resume: model + buffer). Writes
+  # ONE rolling buffer_latest.npz under outputs/<run>/replay_buffer/ (overwritten
+  # each save -> ~1x buffer size, does NOT accumulate). save_buffer_every=0 ->
+  # periodic off (on_exit still saves at final/interrupt). 50000 = every ~5th
+  # weight checkpoint.
+  save_buffer_on_exit: true
+  save_buffer_every: 50000
+
+buffer:
+  # A seven-action pi0.5 bank is about 22 KiB/state in float16. Replay stores
+  # current and next banks (~2.1 GiB at 50k), before other transition fields.
+  capacity: 50000
+
+logging:
+  wandb_project: anchorq
+  # null -> the logged-in W&B user's default entity.
+  wandb_entity: null
+  wandb_offline: false
+  wandb_log_dir_base: logs/wandb
+  wandb_name: libero_frs_candidate_q
+  wandb_group: null
+  log_level: INFO
+  # true also uploads every checkpoint under checkpoints/ (~0.2 GB each, 11 per
+  # 105,000-decision run) to W&B as an artifact. The local checkpoints are
+  # written either way.
+  log_checkpoint_artifacts: false
+
+alg:
+  online_alg_name: frs_candidate_q
+
+eval:
+  eval_freq: 2000
+  eval_num_episodes: 25
+  eval_record_video: true
+  eval_on_first_step: false
+
+model:
+  dinov2_model: facebook/dinov2-small
+  image_encoder_type: null

@@ -1,0 +1,80 @@
+schema_version: 1
+
+base_image:
+  reference: huggingface/lerobot-gpu
+  linux_amd64_digest: sha256:bc777a43893be92d03eaffbf8a01c3c6ce3c6430b021b2348d9f79bcdee52ed7
+  config_digest: sha256:7bb050be722962aabe9bb5683e810b8e91ae654b0776f9a2522c4519530d1ee6
+
+sources:
+  lerobot:
+    repository: https://github.com/huggingface/lerobot.git
+    revision: 7e241bd630a3719a56157a497ce5d08f244784f1
+  robotwin:
+    repository: https://github.com/RoboTwin-Platform/RoboTwin.git
+    revision: 0008ae6800df9f75fc8de7098bacb01735fd8fd2
+  curobo:
+    repository: https://github.com/NVlabs/curobo.git
+    revision: d64c4b005459db10c5dd867d8b30a87d5bda9bdb
+  pytorch3d:
+    repository: https://github.com/facebookresearch/pytorch3d.git
+    revision: 75ebeeaea0908c5527e7b1e305fbc7681382db47
+
+checkpoint:
+  repository: SidneyXie/pi05_robotwin
+  revision: e49e2ab6c11f07511573b67261bd129e88d0a416
+  files:
+    config.json:
+      sha256: e6ce5bd5aef6640db61f2dbe41178a1aa669821c403b0b1f3cc34fe48bbc83a6
+      size: 2469
+    model.safetensors:
+      sha256: 9a5381c3260fc58fdb4b90d17b93f9090bcbfbcd8e0287f9bf2acea2477a2bc3
+      size: 9354050752
+    policy_preprocessor.json:
+      sha256: 47a1a4a378ede8d55f7500921f16e212efaddf12278946790ba870c41b01a8cb
+      size: 2123
+    policy_preprocessor_step_3_normalizer_processor.safetensors:
+      sha256: 209b233200b259fd339f913321085373a7283c9c739c230807d8677ab315cab7
+      size: 4640
+    policy_postprocessor.json:
+      sha256: b381ea40d9ac6d3be9c0161f0ecbb323c17a794ac5c9887c8a67b8e162fc1db6
+      size: 778
+    policy_postprocessor_step_0_unnormalizer_processor.safetensors:
+      sha256: 03f5dcff1c71f45d35caa328581a195754a95b8a176ab91760ed7fed3e1e9b4e
+      size: 4624
+
+vision_encoder:
+  repository: facebook/dinov2-small
+  revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+  files:
+    config.json:
+      sha256: 1809f83e3bdb1609a501a610ad4a742f4fd8ae44d72ca4aa0df52d1f2ac8628d
+      size: 547
+    model.safetensors:
+      sha256: ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1
+      size: 88249960
+    preprocessor_config.json:
+      sha256: 14e780d86fa1861f8751f868d7f45425b5feb55c38ca26f152ca5097ab30f828
+      size: 436
+
+tokenizer:
+  source_url: https://storage.googleapis.com/big_vision/paligemma_tokenizer.model
+  file:
+    name: paligemma_tokenizer.model
+    sha256: 8986bb4f423f07f8c7f70d0dbe3526fb2316056c17bae71b1ea975e77a168fc6
+    size: 4264023
+
+assets:
+  repository: TianxingChen/RoboTwin2.0
+  revision: a967b852afa21a9cbf19a198f7e653109042e87c
+  easy:
+    embodiments.zip:
+      sha256: 6b87d7d55e106d8ff25917e0538eb1e177fc549280e8a742a8cec3cb9f953fc6
+      size: 219859313
+    objects.zip:
+      sha256: 6aa56b3cf1e1064f7c809308144da36b00815f8b137fef2d7e4de856f8becf27
+      size: 3737778549
+  hard:
+    background_texture.zip:
+      sha256: 54ede0fb5b783e0faa2bc98720d3affd6ca3bb9280b225b48c1aafaf31473070
+      size: 10970687027
+

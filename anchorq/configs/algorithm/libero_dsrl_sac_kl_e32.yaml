@@ -1,0 +1,54 @@
+# @package online_algorithm
+#
+# KL-based DSRL preset for FRS App. E.3.2 (10 LIBERO-90 hard tasks).
+# Mirrors Table 1's "DSRL + FRS (App. E.3.2)" column. Paired with
+# ``policy: mlp_frs_e32`` in ``anchorq/configs/dsrl_libero_config_kl_e32.yaml``.
+
+# Start online updates: paper = 1000
+learning_starts: 1000
+ent_coef: "auto"
+target_entropy: -16
+target_update_interval: 1
+gamma: 0.999  # automatically taken to the power of action_exec_len in train_dsrl.py
+tau: 0.005
+
+# Batch size 16 for both SAC and BC batches (paper Table 1).
+batch_size: 16
+
+# 10-critic ensemble, mean reduction (paper Table 1).
+num_critics: 10
+n_critics_to_sample: 2
+critic_reduction: "mean"
+
+# UTD ratio = 10 (paper Table 1). SAC uses num_critic_updates_per_actor_update
+# per gradient_step; num_updates_per_train_step=1 -> effective UTD = 10.
+num_critic_updates_per_actor_update: 10
+num_updates_per_train_step: 1
+
+pooled_critic_features: true
+# Entropy term = False on both DSRL+FRS columns (paper Table 1).
+train_critic_with_entropy: false
+train_actor_with_entropy: false
+train_actor_with_kl_divergence: false
+
+actor_optimizer_lr: 1.0e-4
+actor_optimizer_eps: 1.0e-8
+actor_optimizer_weight_decay: 1.0e-6
+
+critic_optimizer_lr: 3.0e-4
+critic_optimizer_betas: [0.95, 0.999]
+critic_optimizer_eps: 1.0e-8
+critic_optimizer_weight_decay: 1.0e-6
+
+ent_coef_lr: 3.0e-4
+
+# BC-on-warmstart-demo (paper Table 1: coef = 1.0, decay per online success = 0.5).
+bc_weight: 1.0
+bc_batch_size: 16
+bc_decay_per_success: 0.5
+bc_weight_min: 0.0
+
+# KL-based DSRL: KL(N(mu, sigma) || N(0, I)) with weight 0.1 (paper Table 1
+# "SAC actor KL penalty beta"). Automatically skipped by SAC when the actor
+# is squashed; requires policy.use_tanh_output=false to fire.
+gaussian_kl_reg: 0.1

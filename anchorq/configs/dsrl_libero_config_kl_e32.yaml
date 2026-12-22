@@ -1,0 +1,25 @@
+defaults:
+  - dsrl_libero_config
+  - override policy@policy: mlp_frs_e32
+  - override algorithm@online_algorithm: libero_dsrl_sac_kl_e32
+  - _self_
+
+# KL-based DSRL preset: Table 1, App. E.3.2 column of the Flow Reversal
+# Steering paper (Tang et al.). This is the default config of
+# scripts/train_dsrl.py.
+
+# Training steps: Table 1 lists 250,000 for App. E.3.2 (E.3.1 was 200,000).
+# ``num_rollouts`` counts outer chunk decisions (one chunk of up to
+# dsrl.action_exec_len env steps each; a chunk stops early at an episode end),
+# not gradient steps (Table 1 counts gradient steps); under UTD=10 the two axes
+# differ by ~10x. With dsrl.action_exec_len=10, training.num_rollouts=50000 is
+# 500k env steps.
+training:
+  num_rollouts: 250_000
+
+# Table 1: "Base policy / model family = pi0.5 (pi05_libero)".
+# ``dsrl_libero_config.yaml`` defaults to pi0_libero; override here so the
+# App. E.3.2 preset uses pi0.5 (which also matches the pi0.5-recorded FRS
+# teleop demos).
+dsrl:
+  pi0_checkpoint: "gs://openpi-assets/checkpoints/pi05_libero"

@@ -1,0 +1,117 @@
+# DSRL baseline: SAC with a KL penalty toward N(0, I) over one 32-D latent that
+# is repeated at all 50 pi0.5 latent positions, the LIBERO KL-E3.2 recipe
+# (anchorq/configs/algorithm/libero_dsrl_sac_kl_e32.yaml) with the RoboTwin
+# discount and no BC term.
+#
+#   robotwin-benchmark train-dsrl \
+#       --training-config configs/rl_dsrl_kl_e32_500k_envsteps.yaml \
+#       --task <T> --seed <S> --environment-seed-start <E> --run-name <run>
+#
+# Budget: every transition executes the protocol's 50 env steps
+# (policy.execution_horizon in protocol_model_card.yaml), so the default 10,000
+# transitions summed over the 8 lanes = 500,000 env steps. robotwin/scripts/launch.py
+# runs it with --steps 50000 (2.5M env steps), seeds S = 0 1 2 3 and
+# E = 930000 + I*100000 + S*10000, where I is the task's position in the sweep's
+# task list (launch.py --list). Evaluation: 25 episodes from scene seed 9,000,000
+# every 2,000 transitions.
+
+schema_version: 1
+name: robotwin-dsrl-kl-e32-500k-envsteps
+
+task: scan_object
+seed: 0
+environment_seed_start: 930000
+total_outer_steps: 10000
+
+noise:
+  # Exact LIBERO DSRL conversion: one 32-D SAC action is repeated at every
+  # PI0.5 latent position before flow decoding.
+  mode: repeat_single_noise_across_horizon
+  dimension: 32
+  action_bound: 1.0
+
+observation:
+  # Match LIBERO steering: frozen DINOv2 pooler features plus checkpoint-normalized state.
+  dinov2_model: facebook/dinov2-small
+  dinov2_revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+  robot_state_normalization: checkpoint_mean_std
+
+rollout:
+  backend: robotwin_native
+  num_envs: 8
+
+evaluation:
+  frequency: 2000
+  num_episodes: 25
+  environment_seed_start: 9000000
+  record_video: true
+  video_episodes: 1
+  video_fps: 10
+
+algorithm:
+  buffer_capacity: 50000
+  batch_size: 16
+  # LIBERO behavior before this threshold: DummyDSRLEnv samples the bounded
+  # 32-D action space uniformly in [-1, 1]. At the threshold, SAC both starts
+  # controlling rollout and begins updates.
+  learning_starts: 1000
+
+  # One actor update per replay transition, with ten critic updates inside
+  # each SAC train_step: UTD=10 and 90k critic updates over this run.
+  actor_updates_per_transition: 1
+  critic_updates_per_actor_update: 10
+
+  gamma: 0.9512056281970314  # 0.999 ** 50 RoboTwin actions per decision.
+  tau: 0.005
+  target_update_interval: 1
+
+  num_critics: 10
+  n_critics_to_sample: 2
+  critic_reduction: mean
+  pooled_critic_features: true
+
+  # LIBERO's build_actor_critic_models (anchorq/utils/training_utils.py) uses a
+  # 384-D MLP featurizer per observation key.
+  observation_featurizer_dim: 384
+
+  # Same as anchorq/configs/policy/mlp_frs_e32.yaml (FRS App. E.3.2).
+  actor_hidden_dims: [128, 128, 128]
+  actor_activation: relu
+  actor_use_layer_norm: false
+  actor_dropout_rate: 0.0
+  use_tanh_output: false
+  log_std_init: -4.6051701859880918  # log(0.01)
+  log_std_min: -20.0
+  log_std_max: 2.0
+
+  # Same as anchorq/configs/value_function/mlp.yaml.
+  critic_hidden_dims: [768, 512, 256]
+  critic_activation: relu
+  critic_use_layer_norm: true
+  critic_dropout_rate: 0.0
+
+  ent_coef: auto
+  target_entropy: -16
+  train_actor_with_entropy: false
+  train_critic_with_entropy: false
+  train_actor_with_kl_divergence: false
+  gaussian_kl_reg: 0.1
+
+  actor_optimizer_lr: 0.0001
+  actor_optimizer_eps: 1.0e-8
+  actor_optimizer_weight_decay: 1.0e-6
+  critic_optimizer_lr: 0.0003
+  critic_optimizer_betas: [0.95, 0.999]
+  critic_optimizer_eps: 1.0e-8
+  critic_optimizer_weight_decay: 1.0e-6
+  ent_coef_lr: 0.0003
+
+  # No RoboTwin reverse-flow demonstration is loaded in either comparison arm.
+  bc_weight: 0.0
+  bc_batch_size: 16
+  bc_decay_per_success: 1.0
+  bc_weight_min: 0.0
+  clip_grad_norm: null
+
+output:
+  checkpoint_every: 2000
