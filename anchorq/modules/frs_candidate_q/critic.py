@@ -165,22 +165,10 @@ class FRSCandidateCritic(nn.Module):
 
 
 class FRSCandidateCriticEnsemble(nn.Module):
-    """DSRL-style value heads over a shared pooled state/noise representation.
+    """Critics over state and noise, with optional sharing of the feature trunk.
 
-    ``pooled_critic_features=True`` (default) mirrors this repo's DSRL
-    ensembles (``BaseAlgorithm._create_critic_ensemble`` shares
-    ``obs_featurizer`` + ``output_mlp`` and keeps only ``value_head`` private).
-    All members then share the entire trunk and differ only in their final
-    linear head, so ``num_critics=10`` costs ten extra scalar heads rather than
-    ten networks.
-
-    The tradeoff is deliberate but worth stating: heads over a common trunk are
-    far more correlated than independent critics, so the random-subset target
-    reduction removes less overestimation bias than a fully decorrelated
-    ensemble would. That is what DSRL does and what the FRS App. E.3.2 preset
-    assumes, so it is the default here. Set ``pooled_critic_features=False`` for
-    genuinely independent critics (N x the parameters and N trunk evaluations
-    per batch) when testing whether trunk correlation is what caps performance.
+    The LIBERO AnchorQ preset uses independent critics and frozen random priors.
+    A pooled ensemble shares the trunk and keeps a separate value head per critic.
     """
 
     def __init__(

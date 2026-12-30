@@ -214,16 +214,11 @@ def test_unknown_method_is_an_argparse_error(capsys):
     assert "invalid choice: 'ppo'" in capsys.readouterr().err
 
 
-def test_every_preset_is_in_the_default_tables_of_paper_tables():
-    """The export hints end with paper_tables.py without --methods: its default
-    tables must show the curves of every preset."""
+def test_paper_tables_cover_every_preset():
     tables = _load_module("paper_tables_for_launcher_tests", ROOT / "scripts" / "paper_tables.py")
-    for suite, tasks in launch.SUITES.items():
-        assert tables.SUITES[suite]["tasks"] == tuple(map(str, tasks))
-    cells = {(suite, method) for spec in tables.TABLES.values() for suite in spec.suites for method in spec.rows}
+    assert tables.KNOWN_SUITES == {suite: tuple(map(str, tasks)) for suite, tasks in launch.SUITES.items()}
     for preset in launch.PRESETS.values():
-        assert preset.method in tables.METHODS, preset.name
-        assert (preset.suite, preset.method) in cells, preset.name
+        assert preset.suite in tables.KNOWN_SUITES and preset.method in tables.METHODS
 
 
 TABLES = "  python scripts/paper_tables.py --curves-dir results/my_curves"

@@ -99,9 +99,9 @@ class _FakePi0:
         result[..., -1] = states[:, -1, None]
         return result
 
-    def infer(self, observations, noise, solver="euler"):
+    def infer(self, observations, noise):
         noise = np.asarray(noise, dtype=np.float32)
-        self.infer_calls.append((observations, noise.copy(), solver))
+        self.infer_calls.append((observations, noise.copy()))
         return {"actions": noise[..., :7]}
 
 

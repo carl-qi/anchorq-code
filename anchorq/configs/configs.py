@@ -16,14 +16,6 @@ class EnvironmentConfig:
     """Configuration for environment settings."""
 
     env_name: str = field(default="libero_90", metadata={"help": "Environment name to use (LIBERO suite name)"})
-    use_gt_rewards: bool = field(
-        default=False,
-        metadata={
-            "help": "Informational only: the replay buffer always stores the environment's ground-truth "
-            "reward, the only reward source in this codebase (the AnchorQ config and the DSRL "
-            "presets set env.use_gt_rewards=true)."
-        },
-    )
     # LIBERO / DSRL env parameters
     task_id: int = field(default=0, metadata={"help": "Task ID within suite (e.g., LIBERO)"})
     max_episode_steps: int = field(default=400, metadata={"help": "Max episode steps (LIBERO)"})
@@ -210,12 +202,6 @@ class ReplayBufferConfig:
     """Configuration for replay buffer settings."""
 
     capacity: int = field(default=1_000_000, metadata={"help": "Replay buffer capacity"})
-    use_success_fail_buffer: bool = field(
-        default=False, metadata={"help": "If True, create SuccessFailureReplayBuffer"}
-    )
-    success_fail_sample_ratio: float = field(
-        default=0.5, metadata={"help": "Ratio for sampling from success vs failure buffer (default 0.5)"}
-    )
     save_buffer_on_exit: bool = field(
         default=False, metadata={"help": "Whether to save buffer to npz file on training exit or kill (SIGINT/SIGTERM)"}
     )
@@ -236,7 +222,7 @@ class ReplayBufferConfig:
 
 @dataclass
 class DSRLSectionConfig:
-    """Configuration for DSRL-specific parameters (the ``dsrl:`` section of ``dsrl_libero_config.yaml``)."""
+    """Configuration for DSRL-specific parameters (the ``dsrl:`` section of ``dsrl_libero_config_kl_e32.yaml``)."""
 
     noise_dim: int = field(default=32, metadata={"help": "Dimension of noise to predict"})
     noise_action_bound: float = field(default=1.0, metadata={"help": "Action bound for DSRL noise"})
@@ -248,8 +234,7 @@ class DSRLSectionConfig:
 @dataclass
 class DSRLConfig:
     """
-    Structured config for ``scripts/train_dsrl.py`` (``dsrl_libero_config.yaml`` and the
-    ``dsrl_libero_config_kl_e32.yaml`` paper preset built on top of it).
+    Structured config for ``scripts/train_dsrl.py`` (``dsrl_libero_config_kl_e32.yaml``).
     """
 
     # Hydra defaults will populate this group; type kept flexible on purpose.

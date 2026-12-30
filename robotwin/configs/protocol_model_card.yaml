@@ -35,17 +35,3 @@ policy:
   compile_model: false
   cudnn_benchmark: true
   allow_tf32: true
-
-screening:
-  pilot_episodes: 20
-  confirmation_episodes: 100
-  pilot_recheck_low: 0.05
-  pilot_recheck_high: 0.50
-
-selection:
-  task_count: 10
-  success_low: 0.10
-  success_high: 0.40
-  preferred_low: 0.15
-  preferred_high: 0.35
-

@@ -12,7 +12,7 @@
 [project]
 name = "openpi"
 version = "0.1.0"
-description = "Physical Intelligence openpi (pi0 / pi0.5), trimmed and modified for AnchorQ-Learning: flow reversal, optional Heun solver, batched LIBERO I/O, orbax>=0.12 checkpoints."
+description = "Physical Intelligence openpi (pi0 / pi0.5), trimmed and modified for AnchorQ-Learning: flow reversal, batched LIBERO I/O, orbax>=0.12 checkpoints."
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = [

@@ -11,13 +11,4 @@ training:
   seed: REQUIRED
   num_rollouts: 105000
 online_algorithm:
-  candidate_noise_sigma: 0.0
-  target_critic_reduction: mean
-  pooled_critic_features: false
-  random_prior_functions: true
-  rpf_prior_scale: 2.0
-  adaptive_beta_from_sigma_q: true
-  adaptive_sigma_from_sigma_q: true
-  particle_mode: tilt
-  particle_count: 32
-  particle_temperature: 0.3  # unused while adaptive_beta_from_sigma_q is on
+  particle_temperature: 0.3  # fixed-temperature fallback, unused with adaptive beta

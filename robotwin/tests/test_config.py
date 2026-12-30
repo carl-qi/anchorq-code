@@ -17,26 +17,13 @@ def test_checked_in_protocols_and_registry_are_consistent() -> None:
     registry = load_task_registry(ROOT / "configs" / "task_registry.yaml")
     runtime_lock = load_runtime_lock(ROOT / "runtime" / "runtime.lock.yaml")
 
-    # place_object_scale stays in the registry but is excluded from selection.
-    assert len(registry.tasks) == 50
-    assert len(registry.names()) == 49
-    assert registry["place_object_scale"].status == "excluded"
-    assert not registry["place_object_scale"].screenable
+    assert len(registry.tasks) == 6
     assert registry["handover_mic"].step_limit == 600
-    assert registry["put_bottles_dustbin"].step_limit == 1700
-    assert registry["handover_mic"].bimanual_class == "required"
-
-    for name in ("protocol_official_easy.yaml", "protocol_model_card.yaml"):
-        protocol = load_protocol(ROOT / "configs" / name)
-        validate_static_configuration(protocol, registry, runtime_lock)
-
-    official = load_protocol(ROOT / "configs" / "protocol_official_easy.yaml")
     model_card = load_protocol(ROOT / "configs" / "protocol_model_card.yaml")
-    assert official.simulator.resolve_step_limit(600) == 600
+    validate_static_configuration(model_card, registry, runtime_lock)
     assert model_card.simulator.fixed_step_limit == 1200
     assert model_card.simulator.resolve_step_limit(600) == 1200
     assert not model_card.simulator.robotwin_eval_mode
-    assert official.simulator.robotwin_eval_mode
     assert model_card.seeds.start == 1000
     assert model_card.seeds.policy_seed_offset == 0
     assert model_card.policy.noise_mode == "policy_rng"
@@ -46,7 +33,7 @@ def test_checked_in_protocols_and_registry_are_consistent() -> None:
 
 
 def test_protocol_rejects_string_boolean() -> None:
-    path = ROOT / "configs" / "protocol_official_easy.yaml"
+    path = ROOT / "configs" / "protocol_model_card.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     raw["simulator"]["expert_prefilter"] = "true"
 
@@ -55,16 +42,16 @@ def test_protocol_rejects_string_boolean() -> None:
 
 
 def test_protocol_rejects_inconsistent_seed_prefilter() -> None:
-    path = ROOT / "configs" / "protocol_official_easy.yaml"
+    path = ROOT / "configs" / "protocol_model_card.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    raw["seeds"]["mode"] = "sequential"
+    raw["simulator"]["expert_prefilter"] = True
 
     with pytest.raises(ConfigurationError, match="expert_prefilter"):
         ProtocolConfig.from_mapping(raw, path)
 
 
 def test_protocol_rejects_missing_policy_seed_offset() -> None:
-    path = ROOT / "configs" / "protocol_official_easy.yaml"
+    path = ROOT / "configs" / "protocol_model_card.yaml"
     raw = deepcopy(yaml.safe_load(path.read_text(encoding="utf-8")))
     del raw["seeds"]["policy_seed_offset"]
 

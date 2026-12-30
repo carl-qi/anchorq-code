@@ -90,7 +90,7 @@ def _run(env, policy, **overrides):
         "policy": policy,
         "protocol": "protocol",
         "task": "fake",
-        "split": "pilot",
+        "split": "reproduction",
         "seed": 1,
         "episode_index": 0,
         "inference_seed": 123,
@@ -225,7 +225,7 @@ def test_base_pi05_eval_metrics_match_libero_eval_names() -> None:
 
 
 def test_task_output_lock_rejects_concurrent_worker(tmp_path) -> None:
-    task_root = tmp_path / "pilot" / "handover_block"
+    task_root = tmp_path / "reproduction" / "handover_block"
     first = _acquire_evaluation_task_locks([task_root])
     try:
         with pytest.raises(ConfigurationError, match="already owns"):
@@ -340,7 +340,7 @@ def test_vector_batch_tracks_lanes_independently() -> None:
         specs=episode_specs(2),
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=3,
         execution_horizon=2,
         noise_mode="explicit_numpy",
@@ -391,7 +391,7 @@ def test_vector_runner_reuses_workers_and_handles_partial_batch() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -455,7 +455,8 @@ def test_unstable_reset_seeds_extracts_only_physics_failures() -> None:
     assert unstable_reset_seeds("AttributeError: no attribute 'arm_tag'") == frozenset()
 
 
-def test_vector_runner_reseeds_unstable_scenes_and_keeps_seeds_unique() -> None:
+@pytest.mark.parametrize(("reserved", "replacement"), [((), 1002), ((1002, 1003), 1004)])
+def test_vector_runner_reseeds_unstable_scenes_and_keeps_seeds_unique(reserved, replacement) -> None:
     created: list[UnstableSeedVectorEnvironment] = []
 
     def make_env(num_envs: int) -> UnstableSeedVectorEnvironment:
@@ -471,10 +472,11 @@ def test_vector_runner_reseeds_unstable_scenes_and_keeps_seeds_unique() -> None:
         make_env=make_env,
         policy=FakeBatchedPolicy(),
         specs=episode_specs(2),
+        reserved_scene_seeds=reserved,
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -483,7 +485,7 @@ def test_vector_runner_reseeds_unstable_scenes_and_keeps_seeds_unique() -> None:
     # The unsettleable lane advances past the whole reserved range; the stable
     # lane keeps its original scene, and both episodes end up usable.
     assert [result.status for result in results] == ["completed", "completed"]
-    assert [result.seed for result in results] == [1000, 1002]
+    assert [result.seed for result in results] == [1000, replacement]
     assert [result.episode_index for result in results] == [0, 1]
     # First env died on the failed reset and had to be replaced.
     assert len(created) == 2
@@ -509,7 +511,7 @@ def test_vector_runner_reseeds_all_unstable_workers_in_one_round() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -548,7 +550,7 @@ def test_vector_runner_retries_when_failed_worker_close_raises() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -585,7 +587,7 @@ def test_vector_runner_does_not_retry_non_physics_failures() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -618,7 +620,7 @@ def test_vector_runner_default_handles_long_unstable_streak() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",
@@ -652,7 +654,7 @@ def test_vector_runner_bounds_unstable_reseed_attempts() -> None:
         num_envs=2,
         protocol="protocol",
         task="fake",
-        split="pilot",
+        split="reproduction",
         step_limit=2,
         execution_horizon=2,
         noise_mode="policy_rng",

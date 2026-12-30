@@ -90,13 +90,9 @@ class VectorFRSCandidateActionWrapper(gym.vector.VectorWrapper):
         flow_steps: int = 10,
         step_scale: float = 1.0,
         coarse_action_space: str = discrete.COARSE_ACTION_SPACE_CARDINAL,
-        small_step_ratio: float = 0.5,
-        rotation_step_scale: Optional[float] = None,
         include_pi0_action: bool = True,
         override_gripper: bool = False,
         frs_noise_sigma: float = 0.0,
-        frs_solver: str = "euler",
-        latent_shrink: float = 1.0,
     ):
         super().__init__(env)
         if pi0_wrapper is None:
@@ -116,32 +112,18 @@ class VectorFRSCandidateActionWrapper(gym.vector.VectorWrapper):
         self._flow_steps = int(flow_steps)
         self.step_scale = float(step_scale)
         self.coarse_action_space = str(coarse_action_space).lower()
-        self.small_step_ratio = float(small_step_ratio)
-        self.rotation_step_scale = (
-            self.step_scale
-            if rotation_step_scale is None
-            else float(rotation_step_scale)
-        )
         self.include_pi0_action = bool(include_pi0_action)
         self.override_gripper = False
         self.pi0_action_idx = 0 if self.include_pi0_action else None
         self.gripper_toggle_idx = None
-        self._frs_solver = str(frs_solver)
-        self._latent_shrink = float(latent_shrink)
-        if self._latent_shrink <= 0.0:
-            raise ValueError(
-                f"latent_shrink must be positive, got {latent_shrink}"
-            )
 
         self._steer_action_specs = discrete._build_steer_action_specs(
             self.coarse_action_space,
-            self.small_step_ratio,
             include_pi0_action=self.include_pi0_action,
             override_gripper=False,
         )
         num_actions = discrete.num_discrete_actions_for(
             self.coarse_action_space,
-            self.small_step_ratio,
             include_pi0_action=self.include_pi0_action,
             override_gripper=False,
         )
@@ -410,17 +392,13 @@ class VectorFRSCandidateActionWrapper(gym.vector.VectorWrapper):
     def step(self, actions):
         noise, nearest_indices, offsets = self._decode_actions(actions)
         explicit_noise = np.asarray(actions).shape == noise.shape
-        decode_noise = noise
-        if self._latent_shrink != 1.0:
-            decode_noise = (self._latent_shrink * decode_noise).astype(np.float32)
 
         pi0_obs = copy.deepcopy(self._last_obs)
         if "prompt" in pi0_obs:
             pi0_obs["prompt"] = self._scalar_prompt(pi0_obs["prompt"])
         result = self._pi0.infer(
             pi0_obs,
-            noise=decode_noise,
-            solver=self._frs_solver,
+            noise=noise,
         )
         chunks = np.asarray(result["actions"], dtype=np.float32)
         expected_prefix = (self.num_envs, self._action_horizon)

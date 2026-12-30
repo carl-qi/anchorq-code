@@ -1,6 +1,6 @@
 # Modified by the AnchorQ authors (2026) from Physical-Intelligence/openpi (Apache-2.0),
-# via nakamotoo/openpi and jesbu1/dsrl_openpi@b0e3cfb: added Policy.reverse_flow and a
-# `solver` argument for Policy.infer. See third_party/openpi/NOTICE.
+# via nakamotoo/openpi and jesbu1/dsrl_openpi@b0e3cfb: added Policy.reverse_flow.
+# See third_party/openpi/NOTICE.
 from collections.abc import Sequence
 import logging
 import pathlib
@@ -33,12 +33,7 @@ class Policy(BasePolicy):
         sample_kwargs: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
     ):
-        # `solver` is a static Python string that selects an integration branch
-        # (euler vs heun) inside the traced function, so it must be a static jit
-        # arg -- a str is not a valid JAX type and would fail if traced. `num_steps`
-        # stays dynamic (it is an int/array used only in arithmetic and the loop
-        # bound). Default path (solver="euler") is unchanged.
-        self._sample_actions = nnx_utils.module_jit(model.sample_actions, static_argnames="solver")
+        self._sample_actions = nnx_utils.module_jit(model.sample_actions)
         self._input_transform = _transforms.compose(transforms)
         self._output_transform = _transforms.compose(output_transforms)
         self._rng = rng or jax.random.key(0)
@@ -47,13 +42,10 @@ class Policy(BasePolicy):
         self.action_dim = model.action_dim
         self.action_horizon = model.action_horizon
         self._get_prefix_rep = nnx_utils.module_jit(model.get_prefix_rep)
-        self._flow_reverse = nnx_utils.module_jit(model.flow_reverse, static_argnames="solver")
+        self._flow_reverse = nnx_utils.module_jit(model.flow_reverse)
 
     @override
-    def infer(self, obs: dict, noise: jnp.ndarray | None = None, solver: str = "euler") -> dict:  # type: ignore[misc]
-        # `solver` selects the flow-integration scheme for the forward decode:
-        # "euler" (default, backward-compatible) or "heun" (2nd-order). It is a
-        # static Python string passed through to the jitted `sample_actions`.
+    def infer(self, obs: dict, noise: jnp.ndarray | None = None) -> dict:  # type: ignore[misc]
         # Make a copy since transformations may modify the inputs in place.
         inputs = jax.tree.map(lambda x: x, obs)
         inputs = self._input_transform(inputs)
@@ -80,7 +72,7 @@ class Policy(BasePolicy):
         outputs = {
             "state": inputs["state"],
             "actions": self._sample_actions(
-                _model.Observation.from_dict(inputs), noise=noise, solver=solver, **self._sample_kwargs
+                _model.Observation.from_dict(inputs), noise=noise, **self._sample_kwargs
             ),
         }
 
@@ -90,7 +82,7 @@ class Policy(BasePolicy):
     
         return self._output_transform(outputs)
     
-    def reverse_flow(self, obs: dict, actions: np.ndarray, num_steps: int = 10, solver: str = "euler") -> np.ndarray:
+    def reverse_flow(self, obs: dict, actions: np.ndarray, num_steps: int = 10) -> np.ndarray:
         """Run flow reversal on a reference action chunk to recover its noise.
 
         The reference actions go through the same input transform pipeline as
@@ -103,9 +95,6 @@ class Policy(BasePolicy):
                 (B, action_horizon, raw_action_dim), in the same raw units the base
                 policy's ``infer`` outputs.
             num_steps: number of integration steps (default 10, as in FRS App. C.5).
-            solver: integration scheme, "euler" (default, backward-compatible) or
-                "heun" (2nd-order predictor-corrector). Static string passed through
-                to the jitted `flow_reverse`.
 
         Returns:
             The recovered noise ``a_hat_0`` in the model's padded latent action space,
@@ -137,7 +126,7 @@ class Policy(BasePolicy):
             f"After transforms, actions last-dim {a_padded.shape[-1]} != model action_dim {self.action_dim}"
         )
         noise = self._flow_reverse(
-            _model.Observation.from_dict(inputs), actions=a_padded, num_steps=num_steps, solver=solver
+            _model.Observation.from_dict(inputs), actions=a_padded, num_steps=num_steps
         )
         noise = np.asarray(noise)
         if batch_size == 1:

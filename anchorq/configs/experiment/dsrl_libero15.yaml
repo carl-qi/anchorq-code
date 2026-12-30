@@ -7,7 +7,6 @@
 
 env:
   task_id: REQUIRED
-  use_gt_rewards: true
 training:
   seed: REQUIRED
   num_rollouts: 105000

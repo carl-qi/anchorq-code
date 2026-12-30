@@ -1,7 +1,6 @@
 # Modified by the AnchorQ authors (2026) from Physical-Intelligence/openpi (Apache-2.0),
-# via nakamotoo/openpi and jesbu1/dsrl_openpi@b0e3cfb: added Pi0.flow_reverse (flow
-# reversal) and an optional Heun solver for sample_actions / flow_reverse (Euler stays
-# the default). See third_party/openpi/NOTICE.
+# via nakamotoo/openpi and jesbu1/dsrl_openpi@b0e3cfb: added Pi0.flow_reverse.
+# See third_party/openpi/NOTICE.
 import dataclasses
 import logging
 
@@ -313,13 +312,10 @@ class Pi0(_model.BaseModel):
         *,
         noise: jnp.ndarray,
         num_steps: int | at.Int[at.Array, ""] = 10,
-        solver: str = "euler",
     ) -> _model.Actions:
         observation = _model.preprocess_observation(None, observation, train=False)
         # note that we use the convention more common in diffusion literature, where t=1 is noise and t=0 is the target
         # distribution. yes, this is the opposite of the pi0 paper, and I'm sorry.
-        # `solver` (static Python str): "euler" (default, backward-compatible) or "heun"
-        # (2nd-order predictor-corrector, 2 velocity evals/step). Branch resolved at trace time.
         dt = -1.0 / num_steps
         batch_size = observation.state.shape[0]
         # first fill KV cache with a forward pass of the prefix
@@ -327,37 +323,35 @@ class Pi0(_model.BaseModel):
         prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)
         positions = jnp.cumsum(prefix_mask, axis=1) - 1
         _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
-        def velocity(x_t, time):
-            # Learned flow velocity field v_theta(x_t, t). Factored out so both Euler and
-            # Heun can call it (Heun needs a second eval at the predicted point).
+        def step(carry):
+            x_t, time = carry
             suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(
                 observation, x_t, jnp.broadcast_to(time, batch_size)
             )
+            # `suffix_attn_mask` is shape (b, suffix_len, suffix_len) indicating how the suffix tokens can attend to each
+            # other
             suffix_attn_mask = make_attn_mask(suffix_mask, suffix_ar_mask)
-            prefix_attn_mask_s = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_tokens.shape[1])
-            full_attn_mask = jnp.concatenate([prefix_attn_mask_s, suffix_attn_mask], axis=-1)
+            # `prefix_attn_mask` is shape (b, suffix_len, prefix_len) indicating how the suffix tokens can attend to the
+            # prefix tokens
+            prefix_attn_mask = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_tokens.shape[1])
+            # `combined_mask` is shape (b, suffix_len, prefix_len + suffix_len) indicating how the suffix tokens (which
+            # generate the queries) can attend to the full prefix + suffix sequence (which generates the keys and values)
+            full_attn_mask = jnp.concatenate([prefix_attn_mask, suffix_attn_mask], axis=-1)
             assert full_attn_mask.shape == (
                 batch_size,
                 suffix_tokens.shape[1],
                 prefix_tokens.shape[1] + suffix_tokens.shape[1],
             )
+            # `positions` is shape (b, suffix_len) indicating the positions of the suffix tokens
             positions = jnp.sum(prefix_mask, axis=-1)[:, None] + jnp.cumsum(suffix_mask, axis=-1) - 1
+
             (prefix_out, suffix_out), _ = self.PaliGemma.llm(
                 [None, suffix_tokens], mask=full_attn_mask, positions=positions, kv_cache=kv_cache, adarms_cond=[None, adarms_cond]
             )
             assert prefix_out is None
-            return self.action_out_proj(suffix_out[:, -self.action_horizon :])
+            v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
 
-        def step(carry):
-            x_t, time = carry
-            v1 = velocity(x_t, time)
-            if solver == "heun":
-                # 2nd-order predictor-corrector: Euler predictor then trapezoidal correction.
-                x_pred = x_t + dt * v1
-                v2 = velocity(x_pred, time + dt)
-                return x_t + 0.5 * dt * (v1 + v2), time + dt
-            # default Euler -- byte-identical to the prior implementation when solver="euler"
-            return x_t + dt * v1, time + dt
+            return x_t + dt * v_t, time + dt
 
         def cond(carry):
             x_t, time = carry
@@ -372,7 +366,6 @@ class Pi0(_model.BaseModel):
         *,
         actions: jnp.ndarray,
         num_steps: int | at.Int[at.Array, ""] = 10,
-        solver: str = "euler",
     ) -> jnp.ndarray:
         """Flow Reversal Steering: integrate the flow ODE from data (t=0) back to noise (t=1).
 
@@ -391,7 +384,8 @@ class Pi0(_model.BaseModel):
         positions = jnp.cumsum(prefix_mask, axis=1) - 1
         _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
 
-        def velocity(x_t, time):
+        def step(carry):
+            x_t, time = carry
             suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(
                 observation, x_t, jnp.broadcast_to(time, batch_size)
             )
@@ -402,16 +396,8 @@ class Pi0(_model.BaseModel):
             (_, suffix_out), _ = self.PaliGemma.llm(
                 [None, suffix_tokens], mask=full_attn_mask, positions=positions, kv_cache=kv_cache, adarms_cond=[None, adarms_cond]
             )
-            return self.action_out_proj(suffix_out[:, -self.action_horizon:])
-
-        def step(carry):
-            x_t, time = carry
-            v1 = velocity(x_t, time)
-            if solver == "heun":
-                x_pred = x_t + dt * v1
-                v2 = velocity(x_pred, time + dt)
-                return x_t + 0.5 * dt * (v1 + v2), time + dt
-            return x_t + dt * v1, time + dt
+            velocity = self.action_out_proj(suffix_out[:, -self.action_horizon:])
+            return x_t + dt * velocity, time + dt
 
         def cond(carry):
             _, time = carry

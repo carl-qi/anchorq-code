@@ -1,15 +1,4 @@
-# FRS candidate-Q (AnchorQ): critic learning over flow-reversed noise anchors.
-#
-# The critic-side settings mirror the DSRL+FRS App. E.3.2 preset. The continuous
-# actor and entropy/KL/BC losses do not apply: behavior remains epsilon-greedy
-# over the finite state-conditioned FRS candidate bank (optionally refined by
-# particle tilting, below).
-#
-# These are the base defaults (plain candidate-Q without particle tilting), not
-# the paper's settings. The paper presets live in configs/experiment/ and
-# override these keys (particle tilting, random prior functions, adaptive
-# beta/sigma, candidate_noise_sigma=0 and target_critic_reduction=mean, among
-# others).
+# AnchorQ on LIBERO. Adaptive particle tilting uses an ensemble with random priors.
 learning_rate: 3.0e-4
 adam_betas: [0.95, 0.999]
 adam_eps: 1.0e-8
@@ -36,32 +25,21 @@ prior_beta_anneal_steps: 50000
 # |TD| across the value heads -> one priority per transition.
 priority_reduction: max
 
-# DSRL+FRS: one shared pooled feature trunk and ten independent scalar value
-# heads. Each target reduces a random two-head subset of the target critics:
-# min = REDQ's clipped target, mean = average of the two sampled heads (the
-# paper's LIBERO runs used mean).
+# Each target averages a random two-critic subset of the target ensemble.
 num_critics: 10
 n_critics_to_sample: 2
-target_critic_reduction: min
+target_critic_reduction: mean
 critic_reduction: mean
-pooled_critic_features: true
+pooled_critic_features: false
 obs_feature_dim: 256
 noise_feature_dim: 256
 hidden_dim: 256
-# Random prior functions: calibrated, persistent epistemic sigma_Q.
-# Q_i = trainable_i + rpf_prior_scale * frozen_prior_i. Requires
-# pooled_critic_features=false. Default false: no priors.
-random_prior_functions: false
-rpf_prior_scale: 5.0
-# Adaptive beta = 1/sigma_Q for the tilt (median cloud sigma_Q). Default
-# false = fixed beta = 1/particle_temperature.
-adaptive_beta_from_sigma_q: false
+# Frozen random priors supply the disagreement used to adapt temperature and reach.
+random_prior_functions: true
+rpf_prior_scale: 2.0
+adaptive_beta_from_sigma_q: true
 adaptive_beta_sigma_floor: 0.001
-# Adaptive sigma(s) = reach-where-uncertain: the reach tracks epistemic sigma_Q
-# (probe at sigma_max -> per-state median sigma_Q -> clipped to u in [0, 1] ->
-# sigma(s)=sigma_min+(sigma_max-sigma_min)*u). Needs random_prior_functions.
-# Default false = fixed reach (current_sigma()).
-adaptive_sigma_from_sigma_q: false
+adaptive_sigma_from_sigma_q: true
 sigma_min: 0.05
 sigma_max: 0.3
 
@@ -70,41 +48,14 @@ eps_start: 1.0
 eps_end: 0.05
 eps_decay_steps: 10000
 
-# Gaussian ball around each executed candidate during critic training. sigma=1.0
-# matches the scale of pi0's own N(0, I) noise prior. Without it Q is only ever
-# supervised at the |A| bank centers. The paper runs used 0.0.
-candidate_noise_sigma: 1.0
-# 0 = augment only the regression input (cheap). >0 also widens the bootstrap
-# max over rows x perturbations, which costs an extra scored pool per update.
+# Train the critic on the executed noise and bootstrap with the tilted target.
+candidate_noise_sigma: 0.0
 candidate_noise_target_samples: 0
-
-# Coarse-to-fine particle tilting. NO actor, NO policy gradient -- keeps the
-# eps-greedy-over-cardinal-directions procedure and only refines WHICH noise gets
-# executed within the chosen direction. Per decision each cardinal center is
-# surrounded by particle_count perturbations, the existing critic scores the whole
-# cloud, and a softmax(Q/T) weighted barycenter is executed.
-#   "none"   -> disabled (baseline: execute the raw center)
-#   "tilt"   -> Q-weighted average of the cloud
-#   "select" -> zero-temperature argmax over the cloud (pure rejection sampling)
-# Enable with: online_algorithm.particle_mode=tilt
-particle_mode: none
-particle_count: 8
-# Half of candidate_noise_sigma (1.0) on purpose: particles stay inside the ball
-# the critic was trained on AND stay recognizably the same steer. In 320-D this
-# is an offset of ~8.9 against a typical ||z||~17.9. Lower it if particle_drift
-# creeps toward ~18 or particle_ess collapses to 1. With adaptive sigma the cloud
-# uses sigma(s) instead; particle_sigma must still be > 0 to enable tilting.
+particle_mode: tilt
+particle_count: 32
 particle_sigma: 0.5
-# Sigma annealing (warmup->tilt): particle_sigma is the END reach; anneal from
-# particle_sigma_start -> particle_sigma over particle_sigma_anneal_steps act()
-# calls. sigma=0 => particles collapse to the anchor => plain candidate actor (warmup).
-# Disabled (fixed particle_sigma) when start < 0 or anneal_steps <= 0.
-# Warmup example: online_algorithm.particle_sigma_start=0.0 particle_sigma_anneal_steps=10000
 particle_sigma_start: -1.0
 particle_sigma_anneal_steps: 0
-# Fixed-beta tilt temperature (beta = 1/T); unused with adaptive beta.
 particle_temperature: 1.0
 particle_include_center: true
-# Tilt the next-state clouds in the bootstrap too, so the target evaluates the
-# same tilted policy that actually runs.
 particle_tilt_target: true

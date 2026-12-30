@@ -16,76 +16,10 @@ index b553ffe..c0fa6de 100644
          params = ckptr.restore(
              params_path,
 diff --git a/src/openpi/models/pi0.py b/src/openpi/models/pi0.py
-index d9c72f0..7a4ac3b 100644
+index d9c72f0..56ce8a2 100644
 --- a/src/openpi/models/pi0.py
 +++ b/src/openpi/models/pi0.py
-@@ -309,10 +309,13 @@ class Pi0(_model.BaseModel):
-         *,
-         noise: jnp.ndarray,
-         num_steps: int | at.Int[at.Array, ""] = 10,
-+        solver: str = "euler",
-     ) -> _model.Actions:
-         observation = _model.preprocess_observation(None, observation, train=False)
-         # note that we use the convention more common in diffusion literature, where t=1 is noise and t=0 is the target
-         # distribution. yes, this is the opposite of the pi0 paper, and I'm sorry.
-+        # `solver` (static Python str): "euler" (default, backward-compatible) or "heun"
-+        # (2nd-order predictor-corrector, 2 velocity evals/step). Branch resolved at trace time.
-         dt = -1.0 / num_steps
-         batch_size = observation.state.shape[0]
-         # first fill KV cache with a forward pass of the prefix
-@@ -320,35 +323,37 @@ class Pi0(_model.BaseModel):
-         prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)
-         positions = jnp.cumsum(prefix_mask, axis=1) - 1
-         _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
--        def step(carry):
--            x_t, time = carry
-+        def velocity(x_t, time):
-+            # Learned flow velocity field v_theta(x_t, t). Factored out so both Euler and
-+            # Heun can call it (Heun needs a second eval at the predicted point).
-             suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(
-                 observation, x_t, jnp.broadcast_to(time, batch_size)
-             )
--            # `suffix_attn_mask` is shape (b, suffix_len, suffix_len) indicating how the suffix tokens can attend to each
--            # other
-             suffix_attn_mask = make_attn_mask(suffix_mask, suffix_ar_mask)
--            # `prefix_attn_mask` is shape (b, suffix_len, prefix_len) indicating how the suffix tokens can attend to the
--            # prefix tokens
--            prefix_attn_mask = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_tokens.shape[1])
--            # `combined_mask` is shape (b, suffix_len, prefix_len + suffix_len) indicating how the suffix tokens (which
--            # generate the queries) can attend to the full prefix + suffix sequence (which generates the keys and values)
--            full_attn_mask = jnp.concatenate([prefix_attn_mask, suffix_attn_mask], axis=-1)
-+            prefix_attn_mask_s = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_tokens.shape[1])
-+            full_attn_mask = jnp.concatenate([prefix_attn_mask_s, suffix_attn_mask], axis=-1)
-             assert full_attn_mask.shape == (
-                 batch_size,
-                 suffix_tokens.shape[1],
-                 prefix_tokens.shape[1] + suffix_tokens.shape[1],
-             )
--            # `positions` is shape (b, suffix_len) indicating the positions of the suffix tokens
-             positions = jnp.sum(prefix_mask, axis=-1)[:, None] + jnp.cumsum(suffix_mask, axis=-1) - 1
--
-             (prefix_out, suffix_out), _ = self.PaliGemma.llm(
-                 [None, suffix_tokens], mask=full_attn_mask, positions=positions, kv_cache=kv_cache, adarms_cond=[None, adarms_cond]
-             )
-             assert prefix_out is None
--            v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
-+            return self.action_out_proj(suffix_out[:, -self.action_horizon :])
- 
--            return x_t + dt * v_t, time + dt
-+        def step(carry):
-+            x_t, time = carry
-+            v1 = velocity(x_t, time)
-+            if solver == "heun":
-+                # 2nd-order predictor-corrector: Euler predictor then trapezoidal correction.
-+                x_pred = x_t + dt * v1
-+                v2 = velocity(x_pred, time + dt)
-+                return x_t + 0.5 * dt * (v1 + v2), time + dt
-+            # default Euler -- byte-identical to the prior implementation when solver="euler"
-+            return x_t + dt * v1, time + dt
- 
-         def cond(carry):
-             x_t, time = carry
-@@ -356,7 +361,61 @@ class Pi0(_model.BaseModel):
+@@ -356,7 +356,53 @@ class Pi0(_model.BaseModel):
              return time >= -dt / 2
          x_0, _ = jax.lax.while_loop(cond, step, (noise, 1.0))
          return x_0
@@ -97,7 +31,6 @@ index d9c72f0..7a4ac3b 100644
 +        *,
 +        actions: jnp.ndarray,
 +        num_steps: int | at.Int[at.Array, ""] = 10,
-+        solver: str = "euler",
 +    ) -> jnp.ndarray:
 +        """Flow Reversal Steering: integrate the flow ODE from data (t=0) back to noise (t=1).
 +
@@ -116,7 +49,8 @@ index d9c72f0..7a4ac3b 100644
 +        positions = jnp.cumsum(prefix_mask, axis=1) - 1
 +        _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
 +
-+        def velocity(x_t, time):
++        def step(carry):
++            x_t, time = carry
 +            suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(
 +                observation, x_t, jnp.broadcast_to(time, batch_size)
 +            )
@@ -127,16 +61,8 @@ index d9c72f0..7a4ac3b 100644
 +            (_, suffix_out), _ = self.PaliGemma.llm(
 +                [None, suffix_tokens], mask=full_attn_mask, positions=positions, kv_cache=kv_cache, adarms_cond=[None, adarms_cond]
 +            )
-+            return self.action_out_proj(suffix_out[:, -self.action_horizon:])
-+
-+        def step(carry):
-+            x_t, time = carry
-+            v1 = velocity(x_t, time)
-+            if solver == "heun":
-+                x_pred = x_t + dt * v1
-+                v2 = velocity(x_pred, time + dt)
-+                return x_t + 0.5 * dt * (v1 + v2), time + dt
-+            return x_t + dt * v1, time + dt
++            velocity = self.action_out_proj(suffix_out[:, -self.action_horizon:])
++            return x_t + dt * velocity, time + dt
 +
 +        def cond(carry):
 +            _, time = carry
@@ -174,54 +100,33 @@ index 65dd3d3..4fb8a66 100644
 +        return {"actions": np.asarray(data["actions"][..., :7])}
 \ No newline at end of file
 diff --git a/src/openpi/policies/policy.py b/src/openpi/policies/policy.py
-index 4605204..5196192 100644
+index 4605204..fa3c12a 100644
 --- a/src/openpi/policies/policy.py
 +++ b/src/openpi/policies/policy.py
-@@ -30,7 +30,12 @@ class Policy(BasePolicy):
-         sample_kwargs: dict[str, Any] | None = None,
-         metadata: dict[str, Any] | None = None,
-     ):
--        self._sample_actions = nnx_utils.module_jit(model.sample_actions)
-+        # `solver` is a static Python string that selects an integration branch
-+        # (euler vs heun) inside the traced function, so it must be a static jit
-+        # arg -- a str is not a valid JAX type and would fail if traced. `num_steps`
-+        # stays dynamic (it is an int/array used only in arithmetic and the loop
-+        # bound). Default path (solver="euler") is unchanged.
-+        self._sample_actions = nnx_utils.module_jit(model.sample_actions, static_argnames="solver")
-         self._input_transform = _transforms.compose(transforms)
-         self._output_transform = _transforms.compose(output_transforms)
-         self._rng = rng or jax.random.key(0)
-@@ -39,9 +44,13 @@ class Policy(BasePolicy):
+@@ -39,6 +39,7 @@ class Policy(BasePolicy):
          self.action_dim = model.action_dim
          self.action_horizon = model.action_horizon
          self._get_prefix_rep = nnx_utils.module_jit(model.get_prefix_rep)
-+        self._flow_reverse = nnx_utils.module_jit(model.flow_reverse, static_argnames="solver")
++        self._flow_reverse = nnx_utils.module_jit(model.flow_reverse)
  
      @override
--    def infer(self, obs: dict, noise: jnp.ndarray | None = None) -> dict:  # type: ignore[misc]
-+    def infer(self, obs: dict, noise: jnp.ndarray | None = None, solver: str = "euler") -> dict:  # type: ignore[misc]
-+        # `solver` selects the flow-integration scheme for the forward decode:
-+        # "euler" (default, backward-compatible) or "heun" (2nd-order). It is a
-+        # static Python string passed through to the jitted `sample_actions`.
-         # Make a copy since transformations may modify the inputs in place.
-         inputs = jax.tree.map(lambda x: x, obs)
-         inputs = self._input_transform(inputs)
-@@ -67,7 +76,9 @@ class Policy(BasePolicy):
+     def infer(self, obs: dict, noise: jnp.ndarray | None = None) -> dict:  # type: ignore[misc]
+@@ -67,7 +68,9 @@ class Policy(BasePolicy):
              noise = jax.random.normal(sample_rng, (batch_size, self.action_horizon, self.action_dim))
          outputs = {
              "state": inputs["state"],
 -            "actions": self._sample_actions(_model.Observation.from_dict(inputs), noise=noise, **self._sample_kwargs),
 +            "actions": self._sample_actions(
-+                _model.Observation.from_dict(inputs), noise=noise, solver=solver, **self._sample_kwargs
++                _model.Observation.from_dict(inputs), noise=noise, **self._sample_kwargs
 +            ),
          }
  
          # Unbatch and convert to np.ndarray.
-@@ -76,6 +87,60 @@ class Policy(BasePolicy):
+@@ -76,6 +79,57 @@ class Policy(BasePolicy):
      
          return self._output_transform(outputs)
      
-+    def reverse_flow(self, obs: dict, actions: np.ndarray, num_steps: int = 10, solver: str = "euler") -> np.ndarray:
++    def reverse_flow(self, obs: dict, actions: np.ndarray, num_steps: int = 10) -> np.ndarray:
 +        """Run flow reversal on a reference action chunk to recover its noise.
 +
 +        The reference actions go through the same input transform pipeline as
@@ -234,9 +139,6 @@ index 4605204..5196192 100644
 +                (B, action_horizon, raw_action_dim), in the same raw units the base
 +                policy's ``infer`` outputs.
 +            num_steps: number of integration steps (default 10, as in FRS App. C.5).
-+            solver: integration scheme, "euler" (default, backward-compatible) or
-+                "heun" (2nd-order predictor-corrector). Static string passed through
-+                to the jitted `flow_reverse`.
 +
 +        Returns:
 +            The recovered noise ``a_hat_0`` in the model's padded latent action space,
@@ -268,7 +170,7 @@ index 4605204..5196192 100644
 +            f"After transforms, actions last-dim {a_padded.shape[-1]} != model action_dim {self.action_dim}"
 +        )
 +        noise = self._flow_reverse(
-+            _model.Observation.from_dict(inputs), actions=a_padded, num_steps=num_steps, solver=solver
++            _model.Observation.from_dict(inputs), actions=a_padded, num_steps=num_steps
 +        )
 +        noise = np.asarray(noise)
 +        if batch_size == 1:

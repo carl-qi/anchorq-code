@@ -96,7 +96,6 @@ def pi0_infer_with_noise(
     pi0_policy,
     observations: Dict[str, Any],
     noise: np.ndarray | None,
-    solver: str = "euler",
 ) -> Dict[str, np.ndarray]:
     """
     Run Pi0 inference with injected noise (DSRL and AnchorQ steering).
@@ -107,8 +106,6 @@ def pi0_infer_with_noise(
         noise: noise to inject, either (B, noise_dim), repeated over the action
             horizon, or (B, T, noise_dim) with T <= action_horizon (shorter
             sequences are tiled along time). None runs plain pi0 sampling.
-        solver: forward flow-decode scheme passed to ``Policy.infer``
-            ("euler" default, or "heun").
 
     Returns:
         result: Dictionary containing:
@@ -152,12 +149,7 @@ def pi0_infer_with_noise(
                     "(after conversion to numpy)."
                 )
 
-    # Prepare inference kwargs. `solver` selects the forward flow-decode scheme
-    # ("euler" default / "heun" 2nd-order); passed through to Policy.infer.
-    infer_kwargs = {"noise": noise, "solver": solver}
-
-    # Run Pi0 inference with noise injection
-    result = pi0_policy.infer(observations, **infer_kwargs)
+    result = pi0_policy.infer(observations, noise=noise)
 
     # Convert actions to float32 to handle bfloat16 from JAX/TPU models
     if "actions" in result:
@@ -273,31 +265,21 @@ class Pi0Wrapper:
         self,
         observations: Dict[str, Any],
         noise: np.ndarray,
-        solver: str = "euler",
     ) -> Dict[str, np.ndarray]:
-        """Run inference with noise steering.
-
-        ``solver`` selects the forward flow-decode integration scheme:
-        "euler" (default) or "heun" (2nd-order).
-        """
+        """Run inference with noise steering."""
         # first resize image
         for key, value in observations.items():
             observations[key] = self.resize_images_if_image(value)
 
-        return pi0_infer_with_noise(self.policy, observations, noise, solver=solver)
+        return pi0_infer_with_noise(self.policy, observations, noise)
 
     def reverse_flow(
         self,
         observations: Dict[str, Any],
         actions: np.ndarray,
         num_steps: int = 10,
-        solver: str = "euler",
     ) -> np.ndarray:
-        """Flow Reversal Steering: map a reference action chunk back to its noise.
-
-        ``solver`` selects the reverse-flow integration scheme: "euler" (default)
-        or "heun" (2nd-order).
-        """
+        """Map a reference action chunk back to its noise using Euler integration."""
         for key, value in observations.items():
             observations[key] = self.resize_images_if_image(value)
-        return self.policy.reverse_flow(observations, actions, num_steps=num_steps, solver=solver)
+        return self.policy.reverse_flow(observations, actions, num_steps=num_steps)

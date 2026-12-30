@@ -51,19 +51,6 @@ class EnvironmentStep:
 
 
 @dataclass(frozen=True)
-class SeedValidation:
-    task: str
-    seed: int
-    episode_index: int
-    expert_success: bool
-    episode_info: dict[str, Any] | None
-    error: str | None = None
-
-    def to_json(self) -> dict[str, Any]:
-        return _jsonable(asdict(self))
-
-
-@dataclass(frozen=True)
 class EpisodeSpec:
     seed: int
     episode_index: int

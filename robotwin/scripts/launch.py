@@ -14,28 +14,11 @@ handover_mic, place_cans_plasticbox, lift_pot, place_can_basket, move_can_pot):
   dsrl           DSRL
   pi05_zeroshot  base pi0.5, zero-shot evaluation
 
-The sweeps of each method (--list shows them in full):
-
-  anchorq_robotwin6         the 6 suite tasks; 17,000 decisions of 30 env
-                            steps (510k env steps), 4 lanes
-  dsrl_bimanual10, dsrl_selected10
-                            10 tasks each; 50,000 decisions of 50 env steps
-                            (2.5M), 8 lanes
-  pi05_zeroshot_bimanual10, pi05_zeroshot_easy31
-                            10 and 31 tasks; 25 evaluation episodes, 8 lanes
-
-A task that is in both sweeps of a method runs in each (8 runs with 4 seeds):
-handover_block, handover_mic and place_can_basket for DSRL, handover_mic and
-lift_pot for the base evaluation.
-
-A sweep seeds the simulator scenes of a run by the task's position (index)
-in the sweep's task list: --environment-seed-start 930000 + index * 100000 +
-seed * 10000 for training, --runtime-seed 1930000 (bimanual10) or 5930000
-(easy31) + index * 100000 + seed * 10000 for base evaluations. So the same
-task trains on different scenes in different sweeps. Evaluation scenes are the
-same for every run: 25 episodes from scene seed 9000000. By default only the
-suite tasks of each sweep run, at their original positions; --all-tasks runs
-every task of the sweeps. Seeds 0-3.
+Each method runs once per suite task and seed (0–3). AnchorQ trains for
+17,000 decisions of up to 30 environment steps. DSRL trains for 10,000
+decisions of up to 50 steps. The base policy is evaluated for 25 episodes.
+Held-out evaluations start at scene seed 9000000. The task-specific starting
+seeds printed by --list are fixed before training.
 
 Each run is started as
 
@@ -69,7 +52,7 @@ Examples:
   # AnchorQ, 6 tasks x 4 seeds, on every visible GPU
   python robotwin/scripts/launch.py --method anchorq
 
-  # DSRL (36 runs) and base pi0.5 (32 runs) on GPUs 0-3, with a local copy
+  # DSRL and base pi0.5 (24 runs each) on GPUs 0-3, with a local copy
   # of the pi0.5 checkpoint
   python robotwin/scripts/launch.py --method dsrl pi05_zeroshot \\
       --gpus 0 1 2 3 --checkpoint ~/checkpoints/pi05_robotwin
@@ -83,9 +66,7 @@ Examples:
   python robotwin/scripts/launch.py --method anchorq dsrl pi05_zeroshot \\
       --dry-run
 
-Afterwards, export the curves of each method with scripts/export_wandb_curves.py
-and tabulate them with scripts/paper_tables.py --curves-dir <dir> --table
-robotwin --rule paper (the launcher prints the commands).
+Each run writes its own evaluation metrics under its output directory.
 """
 
 from __future__ import annotations
@@ -131,72 +112,6 @@ SUITE = (
     "place_can_basket",
     "move_can_pot",
 )
-# The task lists of the sweeps, in their original order: a task's position
-# sets the simulator seeds of its runs. place_bread_skillet is part of two
-# lists but not of the suite.
-BIMANUAL10 = (
-    "handover_block",
-    "handover_mic",
-    "place_bread_skillet",
-    "place_can_basket",
-    "lift_pot",
-    "pick_dual_bottles",
-    "place_cans_plasticbox",
-    "place_dual_shoes",
-    "put_bottles_dustbin",
-    "scan_object",
-)
-SELECTED10 = (
-    "handover_block",
-    "handover_mic",
-    "move_can_pot",
-    "move_stapler_pad",
-    "open_microwave",
-    "place_a2b_left",
-    "place_bread_skillet",
-    "place_can_basket",
-    "put_bottles_dustbin",
-    "scan_object",
-)
-# The 31 tasks of configs/task_registry.yaml that have an easy-mode success rate
-# in the pi0.5 checkpoint's model card (published_easy_success) and are supported
-# (place_object_scale, the 32nd, crashes upstream and is excluded), alphabetical.
-EASY31 = (
-    "adjust_bottle",
-    "beat_block_hammer",
-    "click_alarmclock",
-    "click_bell",
-    "dump_bin_bigbin",
-    "grab_roller",
-    "handover_mic",
-    "lift_pot",
-    "move_can_pot",
-    "move_pillbottle_pad",
-    "move_playingcard_away",
-    "move_stapler_pad",
-    "pick_diverse_bottles",
-    "pick_dual_bottles",
-    "place_a2b_left",
-    "place_a2b_right",
-    "place_bread_skillet",
-    "place_burger_fries",
-    "place_container_plate",
-    "place_dual_shoes",
-    "place_empty_cup",
-    "place_fan",
-    "place_mouse_pad",
-    "place_object_stand",
-    "place_phone_stand",
-    "place_shoe",
-    "press_stapler",
-    "rotate_qrcode",
-    "scan_object",
-    "stamp_seal",
-    "turn_switch",
-)
-
-ENVIRONMENT_SEED_START = 930_000  # training scenes: + task index * 100000 + seed * 10000
-TASK_SEED_STRIDE = 100_000
 SEED_STRIDE = 10_000
 EVALUATION_SEED_START = 9_000_000  # held-out evaluation scenes, shared by every run
 DEFAULT_SEEDS = (0, 1, 2, 3)
@@ -212,7 +127,6 @@ QUICK_FAILURE_SECONDS = 600.0  # a failure this soon after the start counts agai
 DOCKER_TIMEOUT_SECONDS = 60.0
 GB_PER_RUN = 40  # GPU memory to plan per run
 _GROUP_PREFIX = re.compile(r"[A-Za-z0-9_.-]*")
-_TASK_NAME = re.compile(r"[a-z0-9_]+")
 
 
 class LaunchError(Exception):
@@ -227,13 +141,12 @@ class Sweep:
     method: str
     subcommand: str
     config: str  # file in robotwin/configs/: the training config, or the protocol of an evaluation
-    tasks: tuple  # in the original order; a task's position seeds its runs
-    seed_start: int  # environment seed start (training) or runtime seed start (evaluation)
+    seed_starts: tuple  # one environment or policy RNG starting seed per task in SUITE order
     num_envs: int  # RoboTwin lanes
     steps: int = 0  # training budget in decisions (transitions summed over the lanes)
     checkpoint_every: int = 0  # decisions between checkpoints
     episodes: int = 0  # evaluation episodes
-    env_steps_per_decision: int = 0  # env steps one decision executes, for the tables
+    env_steps_per_decision: int = 0  # maximum env steps per decision
 
     @property
     def trains(self) -> bool:
@@ -247,66 +160,25 @@ class Sweep:
     def image_config(self) -> str:
         return f"{IMAGE_CONFIG_DIR}/{self.config}"
 
-    @property
-    def suite_tasks(self) -> tuple:
-        return tuple(task for task in self.tasks if task in SUITE)
-
     def seed_for(self, task: str, seed: int) -> int:
-        """The environment seed start (training) or runtime seed (evaluation) of a run."""
-        return self.seed_start + self.tasks.index(task) * TASK_SEED_STRIDE + seed * SEED_STRIDE
+        return self.seed_starts[SUITE.index(task)] + seed * SEED_STRIDE
 
 
-def _anchorq_sweep(name, tasks):
-    return Sweep(
-        name,
-        "anchorq",
-        TRAIN_ANCHORQ,
-        "rl_frs_candidate_q_product37_adabeta_adasigma_p10_500k_envsteps.yaml",
-        tasks,
-        ENVIRONMENT_SEED_START,
-        num_envs=4,
-        steps=17_000,
-        checkpoint_every=2_000,
-        env_steps_per_decision=30,
-    )
-
-
-def _dsrl_sweep(name, tasks):
-    return Sweep(
-        name,
-        "dsrl",
-        TRAIN_DSRL,
-        "rl_dsrl_kl_e32_500k_envsteps.yaml",
-        tasks,
-        ENVIRONMENT_SEED_START,
-        num_envs=8,
-        steps=50_000,  # 2.5M env steps; the 500k readout is the evaluation at 10,000
-        checkpoint_every=2_000,
-        env_steps_per_decision=50,
-    )
-
-
-def _base_sweep(name, tasks, runtime_seed_start):
-    return Sweep(
-        name,
-        "pi05_zeroshot",
-        EVALUATE,
-        "protocol_model_card.yaml",
-        tasks,
-        runtime_seed_start,
-        num_envs=8,
-        episodes=25,
-    )
-
-
+# Keep a single fixed set of scene seeds for each method. For tasks that
+# appeared in multiple original sweeps, take the first scheduled sweep.
 SWEEPS = {
     sweep.name: sweep
     for sweep in (
-        _anchorq_sweep("anchorq_robotwin6", SUITE),
-        _dsrl_sweep("dsrl_bimanual10", BIMANUAL10),
-        _dsrl_sweep("dsrl_selected10", SELECTED10),
-        _base_sweep("pi05_zeroshot_bimanual10", BIMANUAL10, 1_930_000),
-        _base_sweep("pi05_zeroshot_easy31", EASY31, 5_930_000),
+        Sweep("anchorq_robotwin6", "anchorq", TRAIN_ANCHORQ,
+              "rl_frs_candidate_q_product37_adabeta_adasigma_p10_500k_envsteps.yaml",
+              (930000, 1030000, 1130000, 1230000, 1330000, 1430000),
+              num_envs=4, steps=17000, checkpoint_every=2000, env_steps_per_decision=30),
+        Sweep("dsrl_robotwin6", "dsrl", TRAIN_DSRL, "rl_dsrl_kl_e32_500k_envsteps.yaml",
+              (930000, 1030000, 1530000, 1330000, 1230000, 1130000),
+              num_envs=8, steps=10000, checkpoint_every=2000, env_steps_per_decision=50),
+        Sweep("pi05_zeroshot_robotwin6", "pi05_zeroshot", EVALUATE, "protocol_model_card.yaml",
+              (1930000, 2030000, 2530000, 2330000, 2230000, 6730000),
+              num_envs=8, episodes=25),
     )
 }
 
@@ -357,7 +229,6 @@ class Plan:
     wandb_project: str | None = None
     wandb_entity: str | None = None
     group_prefix: str = ""
-    warnings: list = dataclasses.field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -531,33 +402,12 @@ def wandb_run_id(group: str, name: str, attempt: int | None = None) -> str:
     return "robotwin-" + _short_hash(key, 20)
 
 
-def _select_tasks(sweeps, args) -> dict:
-    """{sweep name: tasks to run}, each list in the sweep's own order."""
-    requested = _dedupe(_split_values(args.tasks))
-    if requested and args.all_tasks:
-        raise LaunchError("--tasks and --all-tasks cannot be combined")
-    for task in requested:
-        if not _TASK_NAME.fullmatch(task):
-            raise LaunchError(f"--tasks: {task!r} is not a RoboTwin task name")
-    if requested:
-        known = {task for sweep in sweeps for task in sweep.tasks}
-        unknown = [task for task in requested if task not in known]
-        if unknown:
-            raise LaunchError(
-                f"--tasks: {', '.join(unknown)} is not in any sweep of the selected method(s); "
-                "see --list for the tasks of each sweep"
-            )
-    selected = {}
-    for sweep in sweeps:
-        if requested:
-            tasks = [task for task in sweep.tasks if task in requested]
-        elif args.all_tasks:
-            tasks = list(sweep.tasks)
-        else:
-            tasks = list(sweep.suite_tasks)
-        if tasks:
-            selected[sweep.name] = tasks
-    return selected
+def _select_tasks(values) -> list:
+    requested = _split_values(values)
+    unknown = [task for task in requested if task not in SUITE]
+    if unknown:
+        raise LaunchError(f"--tasks: unknown RoboTwin-6T task(s): {', '.join(unknown)}")
+    return [task for task in SUITE if not requested or task in requested]
 
 
 def _check_decisions(value, option: str, training) -> None:
@@ -586,15 +436,7 @@ def make_plan(args: argparse.Namespace, environ=None) -> Plan:
     methods = _dedupe(args.method or [])
     sweeps = select_sweeps(methods)
     seeds = _int_list(args.seeds, "--seeds") or list(DEFAULT_SEEDS)
-    selected = _select_tasks(sweeps, args)
-    sweeps = [sweep for sweep in sweeps if sweep.name in selected]
-    warnings = []
-    if args.all_tasks or args.tasks:
-        outside = sorted({task for tasks in selected.values() for task in tasks if task not in SUITE})
-        if outside:
-            warnings.append(
-                f"task(s) {', '.join(outside)} are not part of the RoboTwin-6T suite; the RoboTwin table does not use them"
-            )
+    tasks = _select_tasks(args.tasks)
 
     training = [sweep for sweep in sweeps if sweep.trains]
     _check_decisions(args.max_steps, "--max-steps", training)
@@ -627,7 +469,7 @@ def make_plan(args: argparse.Namespace, environ=None) -> Plan:
     # Seed by seed, so that one seed of every sweep and task finishes first.
     for seed in seeds:
         for sweep in sweeps:
-            for task in selected[sweep.name]:
+            for task in tasks:
                 name = run_name(sweep.name, task, seed)
                 command = build_command(
                     sweep,
@@ -665,7 +507,6 @@ def make_plan(args: argparse.Namespace, environ=None) -> Plan:
         wandb_project=args.wandb_project,
         wandb_entity=args.wandb_entity,
         group_prefix=group_prefix,
-        warnings=warnings,
     )
 
 
@@ -1210,40 +1051,6 @@ def _restore_handlers(previous: dict) -> None:
         signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
 
 
-def export_hints(plan: Plan) -> list:
-    project = plan.wandb_project or os.environ.get("ROBOTWIN_WANDB_PROJECT") or DEFAULT_WANDB_PROJECT
-    entity = (
-        plan.wandb_entity or os.environ.get("ROBOTWIN_WANDB_ENTITY") or os.environ.get("WANDB_ENTITY") or "ENTITY"
-    )
-    lines = []
-    if plan.offline:
-        lines.append("The runs logged to W&B offline; upload them first:")
-        lines.append(f"  wandb sync {plan.output_root}/*/*/wandb/*/wandb/offline-run-*")
-    lines.append("To tabulate the finished runs, export their curves and build the RoboTwin table:")
-    for method in plan.methods:
-        sweeps = [sweep for sweep in plan.sweeps if sweep.method == method]
-        if not sweeps:
-            continue
-        parts = [f"python scripts/export_wandb_curves.py {entity}/{project}"]
-        parts += [f"--group {plan.group_prefix}{sweep.name}" for sweep in sweeps]
-        parts += ["--state finished", "--suite robotwin6", f"--method {method}"]
-        if sweeps[0].trains:
-            parts.append(f"--env-steps-per-x {sweeps[0].env_steps_per_decision}")
-        else:
-            parts.append("--kind constant")
-        if len(sweeps) > 1:
-            parts.append("--duplicates all")  # pooled (best of 8) or averaged sweeps keep every run
-        parts.append("--out-dir results/my_curves")
-        lines.append("  " + " ".join(parts))
-    # --rule paper: the default rule (interp) leaves AnchorQ's 500k cell empty, because its
-    # runs are last evaluated at 480k.
-    lines.append("  python scripts/paper_tables.py --curves-dir results/my_curves --table robotwin --rule paper")
-    return lines
-
-
-# --------------------------------------------------------------------------- command line
-
-
 def build_parser() -> argparse.ArgumentParser:
     description, _, examples = (__doc__ or "").partition("\nExamples:\n")
     parser = argparse.ArgumentParser(
@@ -1267,12 +1074,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="extend",
         nargs="+",
         metavar="TASK",
-        help="only these tasks, in every sweep that has them (default: the suite tasks of each sweep)",
-    )
-    what.add_argument(
-        "--all-tasks",
-        action="store_true",
-        help="run every task of the sweeps (10 or 31), not only the suite tasks",
+        help="only these RoboTwin-6T tasks (default: all six)",
     )
     what.add_argument("--seeds", action="extend", nargs="+", metavar="S", help="seeds (default: 0 1 2 3)")
     what.add_argument(
@@ -1280,8 +1082,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         metavar="N",
         help="end each training run after N decisions (--steps N; decisions are summed over the RoboTwin "
-        "lanes, so N must be divisible by 4 for AnchorQ and by 8 for DSRL). Default: the sweep's budget "
-        "(17000, or 50000 for the 2.5M-step DSRL sweeps)",
+        "lanes, so N must be divisible by 4 for AnchorQ and by 8 for DSRL). "
+        "Defaults are 17000 for AnchorQ and 10000 for DSRL.",
     )
     what.add_argument(
         "--eval-every",
@@ -1390,28 +1192,19 @@ def list_sweeps(methods, out=None) -> int:
     sweeps = select_sweeps(methods) if methods else list(SWEEPS.values())
     for sweep in sweeps:
         if sweep.trains:
-            what = (
-                f"{sweep.subcommand}, {sweep.steps} decisions x {sweep.env_steps_per_decision} env steps, "
-                f"{sweep.num_envs} lanes, checkpoint every {sweep.checkpoint_every}, "
-                f"--environment-seed-start {sweep.seed_start} + index * {TASK_SEED_STRIDE} + seed * {SEED_STRIDE}"
-            )
+            what = f"{sweep.steps} decisions of up to {sweep.env_steps_per_decision} env steps"
         else:
-            what = (
-                f"{sweep.subcommand}, {sweep.episodes} episodes, {sweep.num_envs} lanes, "
-                f"--runtime-seed {sweep.seed_start} + index * {TASK_SEED_STRIDE} + seed * {SEED_STRIDE}"
-            )
-        print(f"{sweep.name} ({sweep.method}): {what}", file=out)
-        print(f"  config: robotwin/configs/{sweep.config}", file=out)
-        tasks = ", ".join(f"{index} {task}{'*' if task in SUITE else ''}" for index, task in enumerate(sweep.tasks))
-        print(f"  tasks: {tasks}", file=out)
-    print("* RoboTwin-6T suite task (run by default)", file=out)
+            what = f"{sweep.episodes} evaluation episodes"
+        print(f"{sweep.name}: {what}, {sweep.num_envs} lanes, config {sweep.config}", file=out)
+        for task in SUITE:
+            print(f"  {task}: {sweep.seed_for(task, 0)} + seed * {SEED_STRIDE}", file=out)
     return 0
 
 
 def dry_run(plan: Plan, force: bool = False, out=None, err=None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     to_start, skipped, notes = split_done(plan.runs, force)
-    for warning in plan.warnings + notes:
+    for warning in notes:
         print(f"warning: {warning}", file=err)
     for sweep in plan.sweeps:
         if not sweep.config_file.is_file():
@@ -1472,8 +1265,6 @@ def launch(plan: Plan, args: argparse.Namespace) -> int:
     if not args.skip_check:
         preflight(plan)
     gpus = resolve_gpus(args.gpus, os.environ)
-    for warning in plan.warnings:
-        _warn(warning)
     if plan.checkpoint is not None and not (plan.checkpoint / "model.safetensors").is_file():
         _warn(f"{plan.checkpoint} has no model.safetensors; the runs check the checkpoint and fail without it")
 
@@ -1508,9 +1299,6 @@ def launch(plan: Plan, args: argparse.Namespace) -> int:
         _restore_handlers(previous)
     for line in scheduler.summary(skipped=len(skipped)):
         _say(line)
-    if (scheduler.finished or skipped) and plan.wandb:
-        for line in export_hints(plan):
-            _say(line)
     return code
 
 

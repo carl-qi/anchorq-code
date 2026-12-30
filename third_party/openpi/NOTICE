@@ -34,14 +34,11 @@ AnchorQ modifications listed below:
      - models/pi0.py: Pi0.flow_reverse, which integrates the learned flow
        velocity field from data (t=0) back to noise (t=1) to map a reference
        action chunk to its noise (flow reversal, as used by Flow Reversal
-       Steering, Tang et al., arXiv:2606.13675); the velocity evaluation is
-       factored into a velocity() helper; an optional Heun (2nd-order) solver
-       for sample_actions and flow_reverse (Euler remains the default and is
-       unchanged).
-     - policies/policy.py: Policy.reverse_flow(obs, actions, num_steps, solver),
+       Steering, Tang et al., arXiv:2606.13675). Forward sampling and reversal
+       both use Euler integration.
+     - policies/policy.py: Policy.reverse_flow(obs, actions, num_steps),
        which routes reference actions through the policy's input transforms
-       (normalization and padding) before flow reversal; a `solver` argument for
-       Policy.infer; jit with `solver` as a static argument.
+       (normalization and padding) before flow reversal.
      - policies/libero_policy.py: batched LIBERO inputs and outputs (a batched
        (B, H, W, C) image with B == 3 is no longer mistaken for CHW; the action
        slice works on (H, D) and (B, H, D) chunks).
@@ -50,7 +47,7 @@ AnchorQ modifications listed below:
 
 The code changes of step (4) are shipped as
 
-    patches/0001-flow-reversal-heun-orbax-batched-libero.patch
+    patches/0001-flow-reversal-orbax-batched-libero.patch
 
 which equals `git diff b0e3cfb..<snapshot>` for these four files. The only
 other differences from that snapshot are the short "Modified ..." header

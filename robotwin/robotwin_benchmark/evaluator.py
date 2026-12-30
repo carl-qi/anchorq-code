@@ -6,7 +6,7 @@ import re
 import time
 import traceback
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,9 +37,7 @@ UNSTABLE_RESET_MARKER = "Objects is unstable in seed("
 _UNSTABLE_SEED_PATTERN = re.compile(r"Objects is unstable in seed\((\d+)\)")
 
 # RoboTwin's official evaluator advances unstable seeds until one settles. Keep
-# a generous finite guard for pathological simulator regressions; eight rounds
-# is too small for tasks such as pick_diverse_bottles, where valid object-model
-# combinations can be separated by long runs of unstable seeds.
+# a finite guard in case a task repeatedly fails to initialize.
 DEFAULT_MAX_UNSTABLE_RESEEDS = 64
 
 
@@ -486,6 +484,7 @@ def run_vector_episodes(
     on_result: Callable[[EpisodeResult], None] | None = None,
     timing_callback: Callable[[dict[str, Any]], None] | None = None,
     max_unstable_reseeds: int = DEFAULT_MAX_UNSTABLE_RESEEDS,
+    reserved_scene_seeds: Collection[int] = (),
 ) -> list[EpisodeResult]:
     """Run pending specs, reusing full-size worker processes across batches."""
     if num_envs <= 1:
@@ -494,7 +493,7 @@ def run_vector_episodes(
     all_results: list[EpisodeResult] = []
     env: VectorBenchmarkEnvironment | None = None
     env_size = 0
-    reserved_seeds = {int(spec.seed) for spec in specs}
+    reserved_seeds = set(reserved_scene_seeds) | {spec.seed for spec in specs}
     try:
         for start in range(0, len(specs), num_envs):
             batch = list(specs[start : start + num_envs])

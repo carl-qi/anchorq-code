@@ -1,25 +1,84 @@
+# KL-regularized DSRL on frozen pi0.5 for LIBERO.
 defaults:
-  - dsrl_libero_config
-  - override policy@policy: mlp_frs_e32
-  - override algorithm@online_algorithm: libero_dsrl_sac_kl_e32
   - _self_
+  - policy@policy: mlp_frs_e32
+  - value_function@value_function: mlp
+  - algorithm@online_algorithm: libero_dsrl_sac_kl_e32
 
-# KL-based DSRL preset: Table 1, App. E.3.2 column of the Flow Reversal
-# Steering paper (Tang et al.). This is the default config of
-# scripts/train_dsrl.py.
+# Environment configuration
+env:
+  env_name: "libero_90"
+  task_id: 13
+  max_episode_steps: 400
+  image_keys: ["observation/image"]
+  # Optional: pin every env.reset() to init_states[<idx>]. Keep null (random
+  # init states); set it explicitly only to reproduce one demo scene.
+  pin_init_state_idx: null
+  pin_init_num_steps_wait: 10
 
-# Training steps: Table 1 lists 250,000 for App. E.3.2 (E.3.1 was 200,000).
-# ``num_rollouts`` counts outer chunk decisions (one chunk of up to
-# dsrl.action_exec_len env steps each; a chunk stops early at an episode end),
-# not gradient steps (Table 1 counts gradient steps); under UTD=10 the two axes
-# differ by ~10x. With dsrl.action_exec_len=10, training.num_rollouts=50000 is
-# 500k env steps.
+# Training configuration
 training:
-  num_rollouts: 250_000
+  num_envs: 1
+  # With subproc, each LIBERO simulator executes its action chunk in a worker.
+  vector_backend: sync
+  # Outer decisions (one executed action chunk each), not env sub-steps.
+  num_rollouts: 50000
+  chunk_size: null
+  seed: 0
+  load_dir: null
+  save_interval: 10000
+  # Path stem of a teleop demo saved by scripts/frs_libero_mwe.py --record-demo
+  # (e.g. "outputs/frs_mwe/demos/task3_ep0"). null disables warmstart.
+  warmstart_demo_path: null
+  # Additive offset for the demo rewards. null derives it from the demo's
+  # reward_convention: recorded LIBERO rewards (0, +1 on success) are shifted by
+  # -1 onto the online {-1, 0} convention. A number is added to every demo
+  # reward as is (the hard-10 paper presets set 0.0: those runs loaded the
+  # demo rewards unshifted).
+  warmstart_reward_offset: null
 
-# Table 1: "Base policy / model family = pi0.5 (pi05_libero)".
-# ``dsrl_libero_config.yaml`` defaults to pi0_libero; override here so the
-# App. E.3.2 preset uses pi0.5 (which also matches the pi0.5-recorded FRS
-# teleop demos).
+# Replay buffer configuration
+buffer:
+  capacity: 100_000
+
+# Logging configuration
+logging:
+  wandb_project: anchorq
+  # null -> the logged-in W&B user's default entity.
+  wandb_entity: null
+  wandb_offline: false
+  wandb_name: train_dsrl_libero
+  wandb_group: null
+  wandb_log_dir_base: logs/wandb
+  log_level: "INFO"
+  # true also uploads every checkpoint under checkpoints/ (~0.2 GB each, 11 per
+  # 105,000-decision run) to W&B as an artifact. The local checkpoints are
+  # written either way.
+  log_checkpoint_artifacts: false
+
+# Algorithm configuration
+alg:
+  online_alg_name: sac
+
+# Evaluation configuration
+# eval_freq counts outer decisions: 2000 decisions (20k env steps with
+# dsrl.action_exec_len=10) matches the AnchorQ preset's eval cadence, so the
+# eval curves of both methods share an x-axis.
+eval:
+  eval_freq: 2000
+  eval_num_episodes: 25
+  eval_record_video: true
+  eval_on_first_step: true
+  eval_at_episode_boundary: false
+
+# Model configuration
+model:
+  dinov2_model: "facebook/dinov2-small"
+  image_encoder_type: "impala"
+
+# DSRL related parameters
 dsrl:
+  noise_dim: 32
+  noise_action_bound: 1.0
   pi0_checkpoint: "gs://openpi-assets/checkpoints/pi05_libero"
+  action_exec_len: 10

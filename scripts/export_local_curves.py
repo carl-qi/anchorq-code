@@ -19,8 +19,7 @@ AnchorQ run in place) moves the two files of the earlier attempt to
 The script finds every ``evaluations.csv`` under the given paths (following
 symbolic links), reads the task and the seed of its run from the
 ``config.yaml`` next to it (``env.task_id`` and ``training.seed``) and writes
-``<out-dir>/<suite>__<method>.csv`` (format: the "Input format" section of
-``scripts/paper_tables.py``), with the CSV writer of ``export_wandb_curves.py``.
+``<out-dir>/<suite>__<method>.csv`` using the same columns as the W&B exporter.
 Several attempts of one (task, seed) are handled as there (``--duplicates``);
 the attempt whose first evaluation is the latest counts as the newest.
 
@@ -50,8 +49,6 @@ Examples
     # then tabulate results/my_curves
     python scripts/paper_tables.py
 
-Runs of releases before this script do not have these files. The RoboTwin runs
-(``robotwin/``) do not write them either; export those from W&B.
 """
 
 from __future__ import annotations
@@ -207,8 +204,7 @@ def parse_args(argv=None):
         help=f"config key holding the seed, dotted (repeatable; default: {', '.join(wc.DEFAULT_SEED_KEYS)})",
     )
     parser.add_argument("--tasks", help="comma-separated tasks to keep (default: all)")
-    parser.add_argument("--duplicates", choices=("merge", "latest", "all"), default="merge")
-    parser.add_argument("--renumber-seeds", action="store_true", help="relabel seeds 0, 1, ... in sorted order")
+    parser.add_argument("--duplicates", choices=("error", "latest", "all"), default="error")
     parser.add_argument("--out-dir", default=str(wc.DEFAULT_OUT_DIR), help="output directory (default: %(default)s)")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing output file")
     parser.add_argument("--dry-run", action="store_true", help="list the matching runs and exit")
@@ -299,7 +295,7 @@ def main(argv=None):
         print(f"{len(curves)} run(s), {len(tasks)} task(s), {len(seeds)} seed(s) -> would write {out_path}")
         return 0
 
-    wc.write_curves(curves, out_path, args.method, "curve", args.suite, args.duplicates, args.renumber_seeds)
+    wc.write_curves(curves, out_path, args.method, "curve", args.suite, args.duplicates)
     return 0
 
 

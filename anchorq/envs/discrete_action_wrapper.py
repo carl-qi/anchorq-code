@@ -91,14 +91,11 @@ class _SteerActionSpec:
 
 def _build_steer_action_specs(
     coarse_action_space: str,
-    small_step_ratio: float,
     override_gripper: bool = True,
     include_pi0_action: bool = True,
 ) -> dict[int, _SteerActionSpec]:
     """Build the index-stable steering layout: one translation per signed axis.
 
-    The cardinal layout does not depend on ``small_step_ratio`` or
-    ``override_gripper``; both stay in the signature for the callers.
     """
     variant = str(coarse_action_space).lower()
     if variant not in COARSE_ACTION_SPACE_CHOICES:
@@ -118,14 +115,13 @@ def _build_steer_action_specs(
 
 def num_discrete_actions_for(
     coarse_action_space: str,
-    small_step_ratio: float = 0.5,
+    *,
     override_gripper: bool = True,
     include_pi0_action: bool = True,
 ) -> int:
     """Return the action count of the coarse-action layout."""
     specs = _build_steer_action_specs(
         coarse_action_space,
-        small_step_ratio,
         include_pi0_action=include_pi0_action,
         override_gripper=override_gripper,
     )
@@ -196,8 +192,7 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
     ``interleave_after_steer=False`` and ``steer_chunks=None``. Those four
     parameters stay in the signature so the checks are explicit. The pi0 defer
     action can be removed; the remaining actions are always indexed
-    contiguously. ``small_step_ratio`` and ``rotation_step_scale`` are
-    range-checked but do not change the cardinal layout.
+    contiguously.
     """
 
     def __init__(
@@ -205,8 +200,6 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
         env: gym.Env,
         step_scale: float = 1.0,
         coarse_action_space: str = COARSE_ACTION_SPACE_CARDINAL,
-        small_step_ratio: float = 0.5,
-        rotation_step_scale: Optional[float] = None,
         override_gripper: bool = True,
         include_pi0_action: bool = True,
         pi0_wrapper=None,
@@ -222,35 +215,10 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
         # trajectory per coarse action, exposes the aligned bank in the
         # observation, and later executes the selected cached row.
         frs_candidate_bank: bool = False,
-        # FRS flow-solver for the FORWARD integration ONLY (policy-side latent->action
-        # decode, i.e. pi0.infer). "euler" (default, byte-identical) or "heun" (2nd-order
-        # predictor-corrector). The REVERSE (action->latent candidate generation via
-        # reverse_flow) ALWAYS stays euler -- heun+latent_shrink=0.6 on the forward is
-        # calibrated to reproduce euler10, which assumes an euler reverse.
-        frs_solver: str = "euler",
-        # Multiplicative shrink applied to the executed noise latent z just before
-        # the forward decode: z <- latent_shrink * z (shrinks magnitude, keeps
-        # direction). 1.0 (default) is an exact no-op. NOTE: this scales the WHOLE
-        # latent vector, including the action-padding dims beyond the 7 LIBERO
-        # action dims. Shrinking only the real-action dims is a possible future
-        # refinement.
-        latent_shrink: float = 1.0,
     ):
         super().__init__(env)
         self.step_scale = float(step_scale)
         self.coarse_action_space = str(coarse_action_space).lower()
-        self.small_step_ratio = float(small_step_ratio)
-        if not 0.0 < self.small_step_ratio < 1.0:
-            raise ValueError(
-                f"small_step_ratio must be strictly between 0 and 1, got {small_step_ratio}"
-            )
-        self.rotation_step_scale = (
-            self.step_scale if rotation_step_scale is None else float(rotation_step_scale)
-        )
-        if self.rotation_step_scale <= 0.0:
-            raise ValueError(
-                f"rotation_step_scale must be positive, got {rotation_step_scale}"
-            )
         self.include_pi0_action = bool(include_pi0_action)
         self.override_gripper = bool(override_gripper)
         self.pi0_action_idx: Optional[int] = 0 if self.include_pi0_action else None
@@ -260,13 +228,11 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
         )
         self._steer_action_specs = _build_steer_action_specs(
             self.coarse_action_space,
-            self.small_step_ratio,
             include_pi0_action=self.include_pi0_action,
             override_gripper=self.override_gripper,
         )
         num_actions = num_discrete_actions_for(
             self.coarse_action_space,
-            self.small_step_ratio,
             include_pi0_action=self.include_pi0_action,
             override_gripper=self.override_gripper,
         )
@@ -286,9 +252,6 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
         self._last_obs = None
         self._frs_candidate_bank_enabled = bool(frs_candidate_bank)
         self._cached_frs_candidate_bank: Optional[np.ndarray] = None
-        # Flow-solver + executed-latent shrink knobs (default-off / identity).
-        self._frs_solver = str(frs_solver)
-        self._latent_shrink = float(latent_shrink)
 
         if not self._frs_candidate_bank_enabled:
             raise ValueError(
@@ -430,8 +393,6 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
             batched_obs,
             references,
             num_steps=self._flow_steps,
-            # REVERSE (action->latent candidate gen) always stays euler; frs_solver
-            # controls only the forward (policy latent->action) decode.
         )
         steer_noise = np.asarray(steer_noise, dtype=np.float32)
         expected_steer_shape = (
@@ -543,17 +504,6 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
             "vector_world": None,
         }
 
-    def _shrink_latent(self, z: np.ndarray) -> np.ndarray:
-        """Multiply the executed noise latent by ``latent_shrink`` (shrinks
-        magnitude, keeps direction) just before the forward decode. Default 1.0
-        is an exact no-op (byte-identical), so the default path returns ``z``
-        untouched. NOTE: this scales the WHOLE latent vector, including the
-        action-padding dims; shrinking only the real action dims is a future
-        option."""
-        if self._latent_shrink == 1.0:
-            return z
-        return (self._latent_shrink * z).astype(z.dtype)
-
     def _denoise_candidate_noise(self, candidate: np.ndarray) -> np.ndarray:
         """Denoise one explicit ``(action_horizon, latent_dim)`` noise vector."""
         candidate = np.asarray(candidate, dtype=np.float32)
@@ -562,11 +512,9 @@ class DiscreteCardinalActionWrapper(gym.Wrapper):
             raise ValueError(
                 f"Candidate noise must have shape {expected}, got {candidate.shape}."
             )
-        candidate = self._shrink_latent(candidate)
         result = self._pi0.infer(
             copy.deepcopy(self._last_obs),
             noise=candidate[None, ...],
-            solver=self._frs_solver,
         )
         chunk = np.asarray(result["actions"], dtype=np.float32)
         if chunk.ndim == 3 and chunk.shape[0] == 1:

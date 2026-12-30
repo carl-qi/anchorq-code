@@ -1,4 +1,4 @@
-"""Episode persistence, statistical summaries, and guarded task selection."""
+"""Episode persistence and per-run evaluation summaries."""
 
 from __future__ import annotations
 
@@ -9,14 +9,9 @@ import math
 import os
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from .config import SelectionConfig
-from .task_registry import TaskRegistry
 from .types import EpisodeResult
 
 EpisodeKey = tuple[str, str, str, int]
@@ -27,7 +22,7 @@ def _record_key(record: dict[str, Any]) -> EpisodeKey:
         str(record.get("protocol", "unknown")),
         str(record["task"]),
         str(record["split"]),
-        int(record["seed"]),
+        int(record["episode_index"]),
     )
 
 
@@ -65,7 +60,7 @@ def load_episode_records(paths: Iterable[str | Path]) -> list[dict[str, Any]]:
 
 
 def latest_episode_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collapse retries by protocol/task/split/seed, retaining the last attempt."""
+    """Retain the last attempt for each scheduled episode, even if reset changed its scene seed."""
     latest: dict[EpisodeKey, dict[str, Any]] = {}
     for record in records:
         latest[_record_key(record)] = record
@@ -109,7 +104,8 @@ def summarize_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]
     for (protocol, task, split), task_records in sorted(grouped.items()):
         completed = [record for record in task_records if record.get("status") == "completed"]
         successes = sum(bool(record.get("success")) for record in completed)
-        low, high = wilson_interval(successes, len(completed))
+        complete = len(completed) == len(task_records) and bool(completed)
+        low, high = wilson_interval(successes, len(completed)) if complete else (None, None)
         summaries.append(
             {
                 "protocol": protocol,
@@ -118,7 +114,7 @@ def summarize_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]
                 "attempts": attempts[(protocol, task, split)],
                 "episodes": len(completed),
                 "successes": successes,
-                "success_rate": successes / len(completed) if completed else None,
+                "success_rate": successes / len(completed) if complete else None,
                 "wilson_95_low": low,
                 "wilson_95_high": high,
                 "errors": len(task_records) - len(completed),
@@ -169,108 +165,3 @@ def write_summaries(summaries: list[dict[str, Any]], output_dir: str | Path) -> 
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temporary_csv, csv_path)
-
-
-def pilot_recheck_tasks(
-    *,
-    summaries: Iterable[dict[str, Any]],
-    protocol: str,
-    required_episodes: int,
-    low: float,
-    high: float,
-) -> list[str]:
-    return sorted(
-        str(summary["task"])
-        for summary in summaries
-        if summary.get("protocol") == protocol
-        and summary.get("split") == "pilot"
-        and int(summary.get("episodes", 0)) >= required_episodes
-        and int(summary.get("errors", 0)) == 0
-        and summary.get("success_rate") is not None
-        and low <= float(summary["success_rate"]) <= high
-    )
-
-
-def select_tasks(
-    *,
-    summaries: Iterable[dict[str, Any]],
-    registry: TaskRegistry,
-    selection: SelectionConfig,
-    protocol: str,
-    split: str = "confirmation",
-    required_episodes: int | None = None,
-) -> list[dict[str, Any]]:
-    candidates = []
-    midpoint = (selection.preferred_low + selection.preferred_high) / 2
-    for summary in summaries:
-        rate = summary.get("success_rate")
-        if (
-            summary.get("protocol") != protocol
-            or summary.get("split") != split
-            or rate is None
-            or int(summary.get("errors", 0)) != 0
-            or (required_episodes is not None and int(summary.get("episodes", 0)) < required_episodes)
-            or not selection.success_low < float(rate) < selection.success_high
-        ):
-            continue
-        task = registry[str(summary["task"])]
-        if not task.screenable:
-            continue
-        in_preferred_band = selection.preferred_low <= float(rate) <= selection.preferred_high
-        candidates.append(
-            {
-                **summary,
-                "bimanual_class": task.bimanual_class,
-                "bimanual_priority": task.bimanual_priority,
-                "_rank": (
-                    -task.bimanual_priority,
-                    -int(in_preferred_band),
-                    abs(float(rate) - midpoint),
-                    task.name,
-                ),
-            }
-        )
-    candidates.sort(key=lambda item: item["_rank"])
-    selected = candidates[: selection.task_count]
-    for item in selected:
-        item.pop("_rank", None)
-    return selected
-
-
-def write_selection_manifest(
-    *,
-    selected: list[dict[str, Any]],
-    protocol_name: str,
-    selection: SelectionConfig,
-    required_episodes: int,
-    path: str | Path,
-) -> None:
-    if len(selected) != selection.task_count:
-        raise ValueError(
-            f"Refusing to freeze selection: found {len(selected)} qualifying tasks, need {selection.task_count}"
-        )
-    payload = {
-        "schema_version": 1,
-        "status": "frozen",
-        "protocol": protocol_name,
-        "generated_at": datetime.now(UTC).isoformat(),
-        "criteria": {
-            "required_confirmation_episodes": required_episodes,
-            "success_rate_strictly_above": selection.success_low,
-            "success_rate_strictly_below": selection.success_high,
-            "preferred_band_inclusive": [
-                selection.preferred_low,
-                selection.preferred_high,
-            ],
-            "ranking": "bimanual_priority, preferred_band, distance_to_band_midpoint, task",
-        },
-        "selected_tasks": selected,
-    }
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8") as stream:
-        yaml.safe_dump(payload, stream, sort_keys=False)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, destination)

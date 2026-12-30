@@ -49,6 +49,8 @@ c = C(max_width=64, max_height=64, device_id=0); c.make_current(); print(GL.glGe
 
 Each command runs every task of the split with seeds 0-3 on all visible GPUs
 (`--gpus`, `--jobs-per-gpu`, `--offline`, `--dry-run`: see `--help`).
+The split presets train for 105,000 decisions. The commands below stop at
+50,000 decisions, the nominal 500,000-environment-step budget in Table 1.
 
 ```bash
 # 15-task split: AnchorQ, DSRL
@@ -88,9 +90,15 @@ python scripts/frs_libero_mwe.py --task-id 3 --record-demo --demo-dir outputs/fr
 Keys: W/S, A/D, Q/E move along ±x, ±y, ±z; G toggles the gripper; N lets pi0.5
 act; R resets the episode.
 
-### Tables
+### LIBERO tables
 
-The launcher prints the export commands for its runs when it finishes.
+The launcher prints the export commands for each method. A table cell requires
+one run for each task and each of seeds 0–3. Each run is linearly interpolated
+between its measured evaluations at the requested budget. The table reports the
+mean and sample standard error of the four seed averages. Missing coverage
+leaves the cell empty. Zero-shot uses its measured success rate at both budgets.
+Both exporters include the source run ID and flag repeated attempts. Re-export
+older CSVs that omit run IDs before making a table.
 
 ```bash
 # from W&B
@@ -100,7 +108,7 @@ python scripts/export_wandb_curves.py ENTITY/anchorq --group pi05_zeroshot_liber
 # or from the run directories
 python scripts/export_local_curves.py outputs/reproduce --group anchorq_libero15 --suite libero15 --method anchorq
 
-python scripts/paper_tables.py --curves-dir results/my_curves --rule paper
+python scripts/paper_tables.py --curves-dir results/my_curves
 ```
 
 ## Tests

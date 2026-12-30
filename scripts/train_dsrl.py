@@ -14,7 +14,6 @@ decisions with ``dsrl.action_exec_len=10`` is 500k env steps):
 
     python scripts/train_dsrl.py \\
         env.task_id=1 \\
-        env.use_gt_rewards=true \\
         training.num_rollouts=50000 \\
         dsrl.action_exec_len=10 \\
         training.seed=0 \\
@@ -61,6 +60,7 @@ from rich import print as rprint
 
 from anchorq.runners.serial_runner import SerialRunner
 
+from anchorq.buffers.replay_buffer import ReplayBuffer
 from anchorq.buffers.samplers import RandomSampler
 from anchorq.algorithms.sac import SAC, SACConfig
 from anchorq.rollouts.dsrl_rollout_worker import DSRLRolloutWorker
@@ -71,7 +71,6 @@ from anchorq.utils.logging_utils import setup_loguru_logging
 from anchorq.utils.training_utils import (
     apply_warmstart_demo_overrides,
     build_actor_critic_models,
-    create_buffer,
     load_checkpoint,
     save_checkpoint,
     start_run_record,
@@ -276,8 +275,6 @@ def setup_dsrl_training(cfg: DictConfig, wandb_prefix: str = "offline") -> DSRLT
         dinov2_processor = AutoImageProcessor.from_pretrained(cfg.model.dinov2_model)
 
     # Rewards come from the environment (LIBERO's sparse success reward).
-    use_gt_rewards = cfg.env.use_gt_rewards
-    use_relative_rewards = False
     logger.info("Using ground truth rewards")
 
     # Setup environments
@@ -331,32 +328,18 @@ def setup_dsrl_training(cfg: DictConfig, wandb_prefix: str = "offline") -> DSRLT
     sampler = RandomSampler()
     logger.info("Using RandomSampler")
 
-    # Get success/failure buffer config
-    use_success_fail_buffer = OmegaConf.select(cfg.buffer, "use_success_fail_buffer", default=False)
-    success_fail_sample_ratio = OmegaConf.select(cfg.buffer, "success_fail_sample_ratio", default=0.5)
-
-    # Create buffer
-    buffer = create_buffer(
+    buffer = ReplayBuffer(
         sampler=sampler,
-        use_gt_rewards=use_gt_rewards,
-        use_relative_rewards=use_relative_rewards,
         capacity=cfg.buffer.capacity,
         remove_obs_keys=remove_obs_keys,
         post_transforms=[success_bonus_fn],
-        use_success_fail_buffer=use_success_fail_buffer,
-        success_fail_sample_ratio=success_fail_sample_ratio,
     )
-
-    if use_success_fail_buffer:
-        logger.info(f"✓ SuccessFailureReplayBuffer created (sample_ratio={success_fail_sample_ratio})")
-    else:
-        logger.info(f"✓ Standard buffer created (capacity={cfg.buffer.capacity})")
 
     # Create algorithm
     if cfg.online_algorithm is None:
         raise ValueError(
             "online_algorithm config is required but is None. "
-            "Make sure the config file has 'algorithm@online_algorithm: libero_dsrl_sac' (or similar) in defaults."
+            "Make sure the config file has 'algorithm@online_algorithm: libero_dsrl_sac_kl_e32' in defaults."
         )
     online_algo_dict = OmegaConf.to_container(cfg.online_algorithm, resolve=True)
     if cfg.alg.online_alg_name.lower() == "sac":

@@ -1,9 +1,8 @@
 """Configuration for FRS candidate-Q learning (AnchorQ).
 
-The dataclass defaults are NOT the values used for training: ``scripts/train.py``
-builds this config from ``anchorq/configs/algorithm/frs_candidate_q.yaml`` (which sets
-every field). The paper's AnchorQ settings are presets in
-``anchorq/configs/experiment/`` that override that file.
+``scripts/train.py`` reads the LIBERO hyperparameters from
+``anchorq/configs/algorithm/frs_candidate_q.yaml``. The split presets set the
+training budget and demonstration inputs. RoboTwin supplies its own config.
 """
 
 from dataclasses import dataclass
@@ -129,26 +128,9 @@ class FRSCandidateQConfig(BaseAlgorithmConfig):
     #               deterministic; no temperature knob).
     particle_mode: str = "none"
     particle_count: int = 8
-    # Perturbation scale around each center. Kept below candidate_noise_sigma
-    # (=1.0, the ball the critic is actually supervised on) so particles stay in
-    # the trained region and stay recognizably "the +x steer" rather than
-    # drifting into another direction's basin. With adaptive_sigma_from_sigma_q
-    # the cloud is built at sigma(s) instead, and particle_sigma only has to be
-    # > 0 for tilting to be enabled.
-    #
-    # 0.5 = half the critic's ball. In the 320-D noise space that is an offset of
-    # 0.5*sqrt(320) ~ 8.9 against a typical ||z|| ~ 17.9, i.e. ~50%: large enough
-    # that the critic can separate particles (else the tilt is a no-op), small
-    # enough to stay inside what it was trained on. Lower it if particle_drift
-    # creeps toward ~18 or particle_ess collapses to 1.
+    # Adaptive tilting sets the perturbation scale per state.
     particle_sigma: float = 0.5
-    # Sigma annealing (warmup -> tilt curriculum). particle_sigma above is the
-    # END (final) reach; sigma anneals particle_sigma_start -> particle_sigma
-    # over particle_sigma_anneal_steps act() calls. At sigma=0 every
-    # perturbation collapses onto the anchor z_c, so behavior equals the plain
-    # candidate actor; as sigma grows the tilt gains reach. DISABLED (fixed
-    # particle_sigma) when start < 0 or anneal_steps <= 0. Warmup example:
-    # start=0.0, anneal_steps=10000.
+    # Saved configs may specify a linear schedule for fixed-sigma actors.
     particle_sigma_start: float = -1.0
     particle_sigma_anneal_steps: int = 0
     # Softmax temperature T on Q for the fixed-beta tilt (beta = 1/T). T -> 0

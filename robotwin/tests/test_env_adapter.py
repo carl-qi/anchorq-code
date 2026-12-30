@@ -174,33 +174,6 @@ def test_task_name_reset_initializes_success_state(
     assert environment._task is None
 
 
-def test_expert_seed_validation_records_episode_info(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    _write_runtime_config(tmp_path)
-    monkeypatch.setattr(
-        "robotwin_benchmark.env_adapter.load_task_class",
-        lambda _root, _task: FakeTask,
-    )
-    environment = RoboTwinEnvironment(
-        robotwin_root=tmp_path,
-        task_name="fake_task",
-        task_config="demo_clean",
-        step_limit=4,
-        instructions=InstructionConfig(
-            mode="task_name",
-            instruction_type="seen",
-            max_descriptions=1,
-        ),
-    )
-
-    validation = environment.validate_seed(seed=9, episode_index=0)
-    assert validation.expert_success
-    assert validation.episode_info == {"{A}": "object"}
-    assert FakeTask.instances[-1].closed_with == [True]
-
-
 def test_task_name_reset_does_not_call_unneeded_get_info(
     monkeypatch,
     tmp_path: Path,
@@ -391,11 +364,6 @@ def test_initially_successful_seed_is_rejected(
         environment.reset(seed=4, episode_index=0)
     environment.close(clear_cache=True)
 
-    validation = environment.validate_seed(seed=5, episode_index=0)
-    assert not validation.expert_success
-    assert validation.episode_info is None
-    assert "already satisfies" in validation.error
-    assert InitiallySuccessfulTask.instances[-1].closed_with == [True]
 
 
 def test_vector_worker_directory_is_scoped(monkeypatch, tmp_path: Path) -> None:

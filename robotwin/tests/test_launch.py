@@ -60,87 +60,27 @@ ROBOTWIN6 = (
     "place_can_basket",
     "move_can_pot",
 )
-BIMANUAL10 = (
-    "handover_block",
-    "handover_mic",
-    "place_bread_skillet",
-    "place_can_basket",
-    "lift_pot",
-    "pick_dual_bottles",
-    "place_cans_plasticbox",
-    "place_dual_shoes",
-    "put_bottles_dustbin",
-    "scan_object",
-)
-SELECTED10 = (
-    "handover_block",
-    "handover_mic",
-    "move_can_pot",
-    "move_stapler_pad",
-    "open_microwave",
-    "place_a2b_left",
-    "place_bread_skillet",
-    "place_can_basket",
-    "put_bottles_dustbin",
-    "scan_object",
-)
-EASY31 = (
-    "adjust_bottle",
-    "beat_block_hammer",
-    "click_alarmclock",
-    "click_bell",
-    "dump_bin_bigbin",
-    "grab_roller",
-    "handover_mic",
-    "lift_pot",
-    "move_can_pot",
-    "move_pillbottle_pad",
-    "move_playingcard_away",
-    "move_stapler_pad",
-    "pick_diverse_bottles",
-    "pick_dual_bottles",
-    "place_a2b_left",
-    "place_a2b_right",
-    "place_bread_skillet",
-    "place_burger_fries",
-    "place_container_plate",
-    "place_dual_shoes",
-    "place_empty_cup",
-    "place_fan",
-    "place_mouse_pad",
-    "place_object_stand",
-    "place_phone_stand",
-    "place_shoe",
-    "press_stapler",
-    "rotate_qrcode",
-    "scan_object",
-    "stamp_seal",
-    "turn_switch",
-)
 ANCHORQ_CFG = "rl_frs_candidate_q_product37_adabeta_adasigma_p10_500k_envsteps.yaml"
 DSRL_CFG = "rl_dsrl_kl_e32_500k_envsteps.yaml"
 PROTOCOL = "protocol_model_card.yaml"
-# sweep: (method, subcommand, config, task list, seed start, steps, lanes)
-PAPER_SWEEPS = {
-    "anchorq_robotwin6": ("anchorq", "train-frs-candidate-q", ANCHORQ_CFG, ROBOTWIN6, 930000, 17000, 4),
-    "dsrl_bimanual10": ("dsrl", "train-dsrl", DSRL_CFG, BIMANUAL10, 930000, 50000, 8),
-    "dsrl_selected10": ("dsrl", "train-dsrl", DSRL_CFG, SELECTED10, 930000, 50000, 8),
-    "pi05_zeroshot_bimanual10": ("pi05_zeroshot", "evaluate", PROTOCOL, BIMANUAL10, 1930000, None, 8),
-    "pi05_zeroshot_easy31": ("pi05_zeroshot", "evaluate", PROTOCOL, EASY31, 5930000, None, 8),
+# Independently specified method, command, config, task starting seeds, steps, lanes.
+SWEEPS = {
+    "anchorq_robotwin6": ("anchorq", "train-frs-candidate-q", ANCHORQ_CFG,
+                         (930000, 1030000, 1130000, 1230000, 1330000, 1430000), 17000, 4),
+    "dsrl_robotwin6": ("dsrl", "train-dsrl", DSRL_CFG,
+                       (930000, 1030000, 1530000, 1330000, 1230000, 1130000), 10000, 8),
+    "pi05_zeroshot_robotwin6": ("pi05_zeroshot", "evaluate", PROTOCOL,
+                               (1930000, 2030000, 2530000, 2330000, 2230000, 6730000), None, 8),
 }
-RUNS_PER_METHOD = {
-    "anchorq": 24,
-    "dsrl": 36,  # 5 + 4 suite tasks x 4 seeds
-    "pi05_zeroshot": 32,  # 5 + 3 suite tasks x 4 seeds
-}
+RUNS_PER_METHOD = {"anchorq": 24, "dsrl": 24, "pi05_zeroshot": 24}
 IMAGE_CONFIGS = "/opt/frs-robotwin-benchmark/configs"
 
 
 def paper_command(sweep, task, seed):
     """The paper's command of one run, with the launcher's run name and output directory."""
-    _, subcommand, config, tasks, start, steps, lanes = PAPER_SWEEPS[sweep]
+    _, subcommand, config, starts, steps, lanes = SWEEPS[sweep]
     name = f"{sweep}_{task}_s{seed}"
-    scene_seed = start + tasks.index(task) * 100000 + seed * 10000
+    scene_seed = starts[ROBOTWIN6.index(task)] + seed * 10000
     if subcommand == "evaluate":
         text = (
             f"evaluate --protocol {IMAGE_CONFIGS}/{config} --tasks {task} --seed {seed} --run-name {name} "
@@ -168,29 +108,18 @@ def all_methods_plan(tmp_path, *extra):
 # --------------------------------------------------------------------------- sweeps and commands
 
 
-def test_task_lists_match_the_paper():
+def test_task_list_and_seeds():
     assert launch.SUITE == ROBOTWIN6
-    assert launch.BIMANUAL10 == BIMANUAL10
-    assert launch.SELECTED10 == SELECTED10
-    assert launch.EASY31 == EASY31
     assert launch.DEFAULT_SEEDS == (0, 1, 2, 3)
     assert launch.METHODS == tuple(RUNS_PER_METHOD)
-    suite_positions = {
-        name: [index for index, task in enumerate(sweep.tasks) if task in ROBOTWIN6]
-        for name, sweep in launch.SWEEPS.items()
-    }
-    assert suite_positions["anchorq_robotwin6"] == [0, 1, 2, 3, 4, 5]
-    assert suite_positions["dsrl_bimanual10"] == [0, 1, 3, 4, 6]
-    assert suite_positions["dsrl_selected10"] == [0, 1, 2, 7]
-    assert suite_positions["pi05_zeroshot_easy31"] == [6, 7, 8]
 
 
-def test_sweeps_match_the_paper():
-    assert set(launch.SWEEPS) == set(PAPER_SWEEPS)
-    for name, (method, subcommand, config, tasks, start, steps, lanes) in PAPER_SWEEPS.items():
+def test_method_configs_and_commands():
+    assert set(launch.SWEEPS) == set(SWEEPS)
+    for name, (method, subcommand, config, starts, steps, lanes) in SWEEPS.items():
         sweep = launch.SWEEPS[name]
-        assert (sweep.method, sweep.subcommand, sweep.config, sweep.tasks) == (method, subcommand, config, tasks)
-        assert (sweep.seed_start, sweep.num_envs) == (start, lanes)
+        assert (sweep.method, sweep.subcommand, sweep.config) == (method, subcommand, config)
+        assert (sweep.seed_starts, sweep.num_envs) == (starts, lanes)
         if steps is None:
             assert not sweep.trains and sweep.episodes == 25
         else:
@@ -200,9 +129,8 @@ def test_sweeps_match_the_paper():
 
 
 def test_budgets_in_env_steps():
-    # 17,000 decisions of 30 env steps cover 500k; the 2.5M-step sweeps are read at 500k.
     assert launch.SWEEPS["anchorq_robotwin6"].steps * 30 == 510_000
-    assert launch.SWEEPS["dsrl_selected10"].steps * 50 == 2_500_000
+    assert launch.SWEEPS["dsrl_robotwin6"].steps * 50 == 500_000
     for sweep in launch.SWEEPS.values():
         if sweep.trains:
             assert sweep.steps % sweep.num_envs == 0 and sweep.checkpoint_every % sweep.num_envs == 0
@@ -222,16 +150,8 @@ def _registry_tasks():
     return tasks
 
 
-def test_every_task_is_a_supported_registry_task():
-    registry = _registry_tasks()
-    assert len(registry) == 50
-    for sweep in launch.SWEEPS.values():
-        for task in sweep.tasks:
-            assert registry[task]["status"] == "supported", task
-    # The base sweep covers the supported tasks with a published easy-mode success rate.
-    published = sorted(task for task, keys in registry.items() if "published_easy_success" in keys)
-    assert len(published) == 32
-    assert tuple(task for task in published if registry[task]["status"] == "supported") == EASY31
+def test_suite_matches_the_task_registry():
+    assert set(_registry_tasks()) == set(ROBOTWIN6)
 
 
 def test_all_paper_runs_expand_to_the_paper_commands(tmp_path):
@@ -242,7 +162,7 @@ def test_all_paper_runs_expand_to_the_paper_commands(tmp_path):
         assert run.task in ROBOTWIN6
         assert list(run.command) == paper_command(run.sweep.name, run.task, run.seed), run.name
     assert counts == RUNS_PER_METHOD
-    assert len(plan.runs) == sum(RUNS_PER_METHOD.values()) == 92
+    assert len(plan.runs) == sum(RUNS_PER_METHOD.values()) == 72
     assert len({run.name for run in plan.runs}) == len(plan.runs)
 
 
@@ -251,15 +171,15 @@ def test_all_paper_runs_expand_to_the_paper_commands(tmp_path):
     [
         ("anchorq_robotwin6", "lift_pot", 2, "--environment-seed-start", 1_250_000),
         ("anchorq_robotwin6", "move_can_pot", 3, "--environment-seed-start", 1_460_000),
-        ("dsrl_selected10", "place_can_basket", 3, "--environment-seed-start", 1_660_000),
-        ("dsrl_bimanual10", "place_cans_plasticbox", 1, "--environment-seed-start", 1_540_000),
-        ("dsrl_selected10", "move_can_pot", 0, "--environment-seed-start", 1_130_000),
-        ("pi05_zeroshot_bimanual10", "lift_pot", 0, "--runtime-seed", 2_330_000),
-        ("pi05_zeroshot_easy31", "move_can_pot", 1, "--runtime-seed", 6_740_000),
+        ("dsrl_robotwin6", "place_can_basket", 3, "--environment-seed-start", 1_260_000),
+        ("dsrl_robotwin6", "place_cans_plasticbox", 1, "--environment-seed-start", 1_540_000),
+        ("dsrl_robotwin6", "move_can_pot", 0, "--environment-seed-start", 1_130_000),
+        ("pi05_zeroshot_robotwin6", "lift_pot", 0, "--runtime-seed", 2_330_000),
+        ("pi05_zeroshot_robotwin6", "move_can_pot", 1, "--runtime-seed", 6_740_000),
     ],
 )
 def test_scene_seeds(tmp_path, sweep, task, seed, flag, value):
-    method = PAPER_SWEEPS[sweep][0]
+    method = SWEEPS[sweep][0]
     runs = plan_for("--method", method, "--tasks", task, "--seeds", seed, "--output-root", tmp_path).runs
     (run,) = [run for run in runs if run.sweep.name == sweep]
     command = list(run.command)
@@ -270,7 +190,7 @@ def test_one_training_and_one_evaluation_command_in_full(tmp_path):
     plan = plan_for("--method", "anchorq", "pi05_zeroshot", "--tasks", "move_can_pot", "--seeds", "1",
                     "--output-root", tmp_path)
     by_sweep = {run.sweep.name: run for run in plan.runs}
-    assert set(by_sweep) == {"anchorq_robotwin6", "pi05_zeroshot_easy31"}
+    assert set(by_sweep) == {"anchorq_robotwin6", "pi05_zeroshot_robotwin6"}
     assert shlex.join(by_sweep["anchorq_robotwin6"].command) == (
         "train-frs-candidate-q --training-config "
         "/opt/frs-robotwin-benchmark/configs/rl_frs_candidate_q_product37_adabeta_adasigma_p10_500k_envsteps.yaml "
@@ -278,34 +198,29 @@ def test_one_training_and_one_evaluation_command_in_full(tmp_path):
         "--environment-seed-start 1440000 --steps 17000 --checkpoint-every 2000 "
         "--rollout-backend robotwin_native --num-envs 4 --output-dir /artifacts"
     )
-    assert shlex.join(by_sweep["pi05_zeroshot_easy31"].command) == (
+    assert shlex.join(by_sweep["pi05_zeroshot_robotwin6"].command) == (
         "evaluate --protocol /opt/frs-robotwin-benchmark/configs/protocol_model_card.yaml "
-        "--tasks move_can_pot --seed 1 --run-name pi05_zeroshot_easy31_move_can_pot_s1 "
+        "--tasks move_can_pot --seed 1 --run-name pi05_zeroshot_robotwin6_move_can_pot_s1 "
         "--seed-start 9000000 --runtime-seed 6740000 --split reproduction --episodes 25 "
         "--num-envs 8 --output-dir /artifacts"
     )
 
 
-def test_pooled_sweeps_cover_the_suite_once_or_twice(tmp_path):
-    plan = all_methods_plan(tmp_path, "--seeds", "0")
-    for method, twice in (
-        ("dsrl", {"handover_block", "handover_mic", "place_can_basket"}),
-        ("pi05_zeroshot", {"handover_mic", "lift_pot"}),
-        ("anchorq", set()),
-    ):
-        tasks = [run.task for run in plan.runs if run.sweep.method == method]
-        assert set(tasks) == set(ROBOTWIN6), method
-        assert {task for task in tasks if tasks.count(task) == 2} == twice, method
+def test_one_run_per_method_task_and_seed(tmp_path):
+    plan = all_methods_plan(tmp_path)
+    keys = [(run.sweep.method, run.task, run.seed) for run in plan.runs]
+    assert len(keys) == len(set(keys)) == 72
+    assert set(keys) == {(method, task, seed) for method in launch.METHODS for task in ROBOTWIN6 for seed in range(4)}
 
 
 def test_runs_go_seed_by_seed_and_into_their_own_directories(tmp_path):
     plan = plan_for("--method", "dsrl", "--output-root", tmp_path)
     assert [run.seed for run in plan.runs] == sorted(run.seed for run in plan.runs)
     first = plan.runs[0]
-    assert first.name == "dsrl_bimanual10_handover_block_s0"
-    assert first.run_dir == tmp_path / "dsrl_bimanual10" / "handover_block_s0"
-    assert first.log_path == tmp_path / "logs" / "dsrl_bimanual10_handover_block_s0.log"
-    assert first.group == "dsrl_bimanual10"
+    assert first.name == "dsrl_robotwin6_handover_block_s0"
+    assert first.run_dir == tmp_path / "dsrl_robotwin6" / "handover_block_s0"
+    assert first.log_path == tmp_path / "logs" / "dsrl_robotwin6_handover_block_s0.log"
+    assert first.group == "dsrl_robotwin6"
     assert len({run.run_dir for run in plan.runs}) == len(plan.runs)
 
 
@@ -313,32 +228,19 @@ def test_task_and_seed_selection(tmp_path):
     plan = plan_for("--method", "dsrl", "--tasks", "lift_pot,handover_mic", "--seeds", "2", "0",
                     "--output-root", tmp_path)
     assert [(run.sweep.name, run.task, run.seed) for run in plan.runs] == [
-        ("dsrl_bimanual10", "handover_mic", 2),
-        ("dsrl_bimanual10", "lift_pot", 2),
-        ("dsrl_selected10", "handover_mic", 2),
-        ("dsrl_bimanual10", "handover_mic", 0),
-        ("dsrl_bimanual10", "lift_pot", 0),
-        ("dsrl_selected10", "handover_mic", 0),
+        ("dsrl_robotwin6", "handover_mic", 2),
+        ("dsrl_robotwin6", "lift_pot", 2),
+        ("dsrl_robotwin6", "handover_mic", 0),
+        ("dsrl_robotwin6", "lift_pot", 0),
     ]
-    assert [sweep.name for sweep in plan.sweeps] == ["dsrl_bimanual10", "dsrl_selected10"]
-    assert plan.warnings == []
-
-
-def test_all_tasks_and_tasks_outside_the_suite_warn(tmp_path):
-    plan = plan_for("--method", "pi05_zeroshot", "--all-tasks", "--seeds", "0", "--output-root", tmp_path)
-    assert len(plan.runs) == 10 + 31
-    assert plan.warnings and "place_bread_skillet" in plan.warnings[0]
-    (run,) = plan_for("--method", "dsrl", "--tasks", "scan_object", "--seeds", "0", "--output-root", tmp_path).runs[1:]
-    assert run.sweep.name == "dsrl_selected10"
-    assert run.command[run.command.index("--environment-seed-start") + 1] == str(930000 + 9 * 100000)
+    assert [sweep.name for sweep in plan.sweeps] == ["dsrl_robotwin6"]
 
 
 @pytest.mark.parametrize(
     "argv, message",
     [
-        (["--method", "anchorq", "--tasks", "scan_object"], "not in any sweep"),
-        (["--method", "anchorq", "--tasks", "Lift-Pot"], "not a RoboTwin task name"),
-        (["--method", "dsrl", "--tasks", "lift_pot", "--all-tasks"], "cannot be combined"),
+        (["--method", "anchorq", "--tasks", "scan_object"], "unknown RoboTwin-6T task"),
+        (["--method", "anchorq", "--tasks", "Lift-Pot"], "unknown RoboTwin-6T task"),
         (["--method", "anchorq", "--seeds", "-1"], "--seeds"),
         (["--method", "anchorq", "--max-steps", "1002"], "divisible by 4"),
         (["--method", "anchorq", "dsrl", "--max-steps", "1004"], "divisible by 4 and 8"),
@@ -427,10 +329,10 @@ def test_help_and_list(capsys):
     assert launch.main(["--list"]) == 0
     text = capsys.readouterr().out
     for name in launch.SWEEPS:
-        assert f"\n{name} (" in "\n" + text
+        assert f"\n{name}:" in "\n" + text
     assert launch.main(["--list", "--method", "dsrl"]) == 0
     text = capsys.readouterr().out
-    assert "dsrl_bimanual10" in text and "anchorq_robotwin6" not in text
+    assert "dsrl_robotwin6" in text and "anchorq_robotwin6" not in text
 
 
 # --------------------------------------------------------------------------- W&B and container names
@@ -485,64 +387,14 @@ def test_wandb_options(tmp_path):
 
 
 def test_container_names_are_valid_and_unique(tmp_path):
-    plan = all_methods_plan(tmp_path, "--all-tasks")
+    plan = all_methods_plan(tmp_path)
     names = [run.container for run in plan.runs]
     assert len(set(names)) == len(names)
     for name in names:
         # The pattern runtime/run.sh accepts for ROBOTWIN_CONTAINER_NAME.
         assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name), name
-    other = all_methods_plan(tmp_path / "other", "--all-tasks")
+    other = all_methods_plan(tmp_path / "other")
     assert not set(names) & {run.container for run in other.runs}
-
-
-def test_export_hints(tmp_path):
-    plan = all_methods_plan(tmp_path, "--group-prefix", "g_", "--wandb-entity", "team")
-    lines = launch.export_hints(plan)
-    hints = {}
-    for line in lines:
-        match = re.search(r"--method (\S+)", line)
-        if match:
-            hints[match.group(1)] = line
-    assert set(hints) == set(launch.METHODS)
-    for method, line in hints.items():
-        assert "scripts/export_wandb_curves.py team/anchorq-robotwin" in line
-        assert "--suite robotwin6" in line and "--state finished" in line
-        groups = re.findall(r"--group (\S+)", line)
-        assert groups == ["g_" + name for name, spec in PAPER_SWEEPS.items() if spec[0] == method]
-    assert "--env-steps-per-x 30" in hints["anchorq"] and "--duplicates" not in hints["anchorq"]
-    assert "--env-steps-per-x 50" in hints["dsrl"] and "--duplicates all" in hints["dsrl"]
-    assert "--kind constant" in hints["pi05_zeroshot"] and "--duplicates all" in hints["pi05_zeroshot"]
-    assert lines[-1].strip() == (
-        "python scripts/paper_tables.py --curves-dir results/my_curves --table robotwin --rule paper"
-    )
-
-
-def test_table_hint_uses_options_of_paper_tables(tmp_path):
-    tool = REPO / "scripts" / "paper_tables.py"
-    if not tool.is_file():
-        pytest.skip("scripts/paper_tables.py is not in this checkout")
-    result = subprocess.run([sys.executable, str(tool), "--help"], capture_output=True, text=True, timeout=120)
-    if result.returncode != 0:
-        pytest.skip(f"paper_tables.py --help failed here: {result.stderr[-300:]}")
-    line = launch.export_hints(all_methods_plan(tmp_path))[-1]
-    flags = re.findall(r"(--[a-z-]+)", line)
-    assert flags == ["--curves-dir", "--table", "--rule"]
-    for flag in flags:
-        assert flag in result.stdout, flag
-
-
-def test_export_hints_use_options_of_the_export_tool(tmp_path):
-    tool = REPO / "scripts" / "export_wandb_curves.py"
-    if not tool.is_file():
-        pytest.skip("scripts/export_wandb_curves.py is not in this checkout")
-    result = subprocess.run([sys.executable, str(tool), "--help"], capture_output=True, text=True, timeout=120)
-    if result.returncode != 0:
-        pytest.skip(f"export_wandb_curves.py --help failed here: {result.stderr[-300:]}")
-    plan = all_methods_plan(tmp_path)
-    used = {flag for line in launch.export_hints(plan) for flag in re.findall(r"(--[a-z-]+)", line)}
-    used -= {"--curves-dir", "--table", "--rule"}  # paper_tables.py options
-    for flag in sorted(used):
-        assert flag in result.stdout, flag
 
 
 # --------------------------------------------------------------------------- dry run and run state
@@ -554,7 +406,7 @@ def test_dry_run_prints_one_command_per_run_and_creates_nothing(tmp_path, capsys
     out, err = capsys.readouterr()
     lines = out.splitlines()
     plan = plan_for("--method", "anchorq", "dsrl", "--output-root", root)
-    assert len(lines) == len(plan.runs) == 24 + 36
+    assert len(lines) == len(plan.runs) == 24 + 24
     for line, run in zip(lines, plan.runs):
         tokens = shlex.split(line)
         script = tokens.index(str(launch.RUN_SCRIPT))
@@ -562,7 +414,7 @@ def test_dry_run_prints_one_command_per_run_and_creates_nothing(tmp_path, capsys
         assert env == launch.run_environment(plan, run, 1)
         assert tokens[script + 1] == "<GPU>"
         assert tokens[script + 2:] == list(run.command)
-    assert "dry run: 60 run(s) to start, 0 skipped" in err
+    assert "dry run: 48 run(s) to start, 0 skipped" in err
     assert not root.exists()
 
 
@@ -577,9 +429,9 @@ def test_dry_run_summary_comes_after_the_commands_in_a_shared_log(tmp_path):
     assert result.returncode == 0, result.stdout
     *lines, summary = result.stdout.splitlines()
     commands = [line for line in lines if not line.startswith("warning: ")]
-    assert len(commands) == 60
+    assert len(commands) == 48
     assert all(line.endswith(" --output-dir /artifacts") for line in commands)
-    assert summary.startswith("dry run: 60 run(s) to start, 0 skipped")
+    assert summary.startswith("dry run: 48 run(s) to start, 0 skipped")
 
 
 def test_done_runs_are_skipped_unless_forced(tmp_path, capsys):
@@ -897,8 +749,8 @@ def test_end_to_end_with_a_stub_run_script(stub_env, tmp_path, capsys):
             "--run-script", str(stub)]
     assert launch.main(argv) == 1  # the seed-1 runs fail
     output = capsys.readouterr().out
-    assert "Summary: 3 finished, 3 failed, 0 stopped, 0 not started" in output
-    assert "scripts/export_wandb_curves.py ENTITY/anchorq-robotwin" in output
+    assert "Summary: 2 finished, 2 failed, 0 stopped, 0 not started" in output
+    assert "paper_tables.py" not in output
     plan = plan_for(*argv)
     for run in plan.runs:
         (record,) = _records(stub_env, run.name)
@@ -921,7 +773,7 @@ def test_end_to_end_with_a_stub_run_script(stub_env, tmp_path, capsys):
     # A second invocation starts only the unfinished runs, as attempt 2.
     assert launch.main(argv) == 1
     output = capsys.readouterr().out
-    assert "3 run(s) to start, 3 skipped (finished earlier)" in output
+    assert "2 run(s) to start, 2 skipped (finished earlier)" in output
     for run in plan.runs:
         records = _records(stub_env, run.name)
         if run.seed == 0:

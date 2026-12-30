@@ -10,11 +10,8 @@ Usage (from the repository root)::
         logging.wandb_name=<run>_seed0
 
 The default config is ``anchorq/configs/libero_online_rl_frs_candidate_q.yaml``.
-Its ``online_algorithm`` section (``anchorq/configs/algorithm/frs_candidate_q.yaml``)
-is the base candidate-Q configuration, not the paper's AnchorQ settings: the
-paper presets in ``anchorq/configs/experiment/`` override it (particle tilting,
-random prior functions, adaptive beta/sigma, ...). Apply one with
-``+experiment=<preset>``; the anchorq_* presets run with this script::
+Both LIBERO splits use the AnchorQ algorithm defaults. Select a split with
+``+experiment=<preset>``::
 
     python scripts/train.py +experiment=anchorq_libero15 env.task_id=79 training.seed=0
 

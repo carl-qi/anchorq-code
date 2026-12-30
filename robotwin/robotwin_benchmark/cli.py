@@ -2,7 +2,7 @@
 
 Commands train AnchorQ (``train-frs-candidate-q``; FRS Candidate-Q is AnchorQ's
 code name) and DSRL (``train-dsrl``), evaluate the base pi0.5 policy
-(``evaluate``), and validate, list, screen and summarize tasks.
+(``evaluate``), and validate the benchmark configuration and list its tasks.
 """
 
 from __future__ import annotations
@@ -15,12 +15,11 @@ import os
 import random
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
 from .config import ConfigurationError, ProtocolConfig, load_protocol
 from .metadata import (
@@ -37,17 +36,8 @@ from .results import (
     append_episode,
     completed_episode_keys,
     load_episode_records,
-    pilot_recheck_tasks,
-    select_tasks,
     summarize_records,
-    write_selection_manifest,
     write_summaries,
-)
-from .seeds import (
-    TaskSeedManifest,
-    generate_seed_manifest,
-    load_seed_manifest,
-    save_seed_manifest,
 )
 from .task_registry import TaskRegistry, TaskSpec, load_task_registry
 from .tokenizer import default_tokenizer_path
@@ -137,26 +127,8 @@ def _validate_local_checkpoint(
         verify_checkpoint_files(path, expected_files)
 
 
-def _load_named_task_file(path: Path, registry: TaskRegistry) -> None:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ConfigurationError(f"{path} must be a mapping")
-    names: list[str] = []
-    if path.name == "candidates.yaml":
-        for value in raw.values():
-            if isinstance(value, list):
-                names.extend(item for item in value if isinstance(item, str))
-    elif path.name == "selected_tasks.yaml":
-        for item in raw.get("selected_tasks", []):
-            names.append(item if isinstance(item, str) else str(item["task"]))
-    for name in names:
-        registry[name]
-
-
 def command_validate_config(args: argparse.Namespace) -> int:
     protocol, registry, runtime_lock = _load_configuration(args)
-    _load_named_task_file(BENCHMARK_ROOT / "configs" / "candidates.yaml", registry)
-    _load_named_task_file(BENCHMARK_ROOT / "configs" / "selected_tasks.yaml", registry)
     if args.robotwin_root:
         verify_git_revision(args.robotwin_root, protocol.revisions.robotwin, "RoboTwin")
     if args.lerobot_root:
@@ -171,7 +143,6 @@ def command_validate_config(args: argparse.Namespace) -> int:
             "valid": True,
             "protocol": protocol.name,
             "tasks": len(registry.tasks),
-            "screenable_tasks": len(registry.names()),
             "revisions": {
                 "robotwin": protocol.revisions.robotwin,
                 "lerobot": protocol.revisions.lerobot,
@@ -185,27 +156,13 @@ def command_validate_config(args: argparse.Namespace) -> int:
 
 def command_list_tasks(args: argparse.Namespace) -> int:
     _, registry, _ = _load_configuration(args)
-    tasks = registry.resolve(args.tasks, include_excluded=args.include_excluded)
+    tasks = registry.resolve(args.tasks)
     if args.json:
-        _json_print(
-            [
-                {
-                    "name": task.name,
-                    "step_limit": task.step_limit,
-                    "status": task.status,
-                    "bimanual_class": task.bimanual_class,
-                    "bimanual_priority": task.bimanual_priority,
-                    "published_easy_success": task.published_easy_success,
-                    "note": task.note,
-                }
-                for task in tasks
-            ]
-        )
-        return 0
-    print("task\tlimit\tstatus\tbimanual\tpublished_easy")
-    for task in tasks:
-        published = "" if task.published_easy_success is None else f"{100 * task.published_easy_success:.0f}%"
-        print(f"{task.name}\t{task.step_limit}\t{task.status}\t{task.bimanual_class}\t{published}")
+        _json_print([{"name": task.name, "step_limit": task.step_limit} for task in tasks])
+    else:
+        print("task\tlimit")
+        for task in tasks:
+            print(f"{task.name}\t{task.step_limit}")
     return 0
 
 
@@ -525,143 +482,14 @@ def command_train_dsrl(args: argparse.Namespace) -> int:
     return 0
 
 
-def _manifest_path(seed_dir: Path, protocol_name: str, task: str) -> Path:
-    nested = seed_dir / protocol_name / f"{task}.json"
-    direct = seed_dir / f"{task}.json"
-    return direct if direct.exists() and not nested.exists() else nested
-
-
-def _seed_persist_callback(
-    path: Path,
-    task_name: str,
-    count: int,
-) -> Callable[[TaskSeedManifest], None]:
-    def persist(manifest: TaskSeedManifest) -> None:
-        save_seed_manifest(manifest, path)
-        latest = manifest.records[-1]
-        print(
-            json.dumps(
-                {
-                    "task": task_name,
-                    "seed": latest.seed,
-                    "expert_success": latest.expert_success,
-                    "valid": len(manifest.successful),
-                    "target": count,
-                    "error": latest.error,
-                },
-                sort_keys=True,
-            ),
-            flush=True,
-        )
-
-    return persist
-
-
-def command_prepare_seeds(args: argparse.Namespace) -> int:
-    from .env_adapter import RoboTwinEnvironment
-
-    protocol, registry, _ = _load_configuration(args)
-    if protocol.seeds.mode != "expert_success":
-        raise ConfigurationError("prepare-seeds requires a protocol with seeds.mode=expert_success")
-    verify_git_revision(args.robotwin_root, protocol.revisions.robotwin, "RoboTwin")
-    tasks = _requested_tasks(args, registry)
-    count = args.count or (protocol.screening.pilot_episodes + protocol.screening.confirmation_episodes)
-    output_dir = Path(args.output_dir)
-
-    for task in tasks:
-        path = _manifest_path(output_dir, protocol.name, task.name)
-        initial: tuple = ()
-        if path.exists():
-            existing = load_seed_manifest(path, require_complete=False)
-            if (
-                existing.task != task.name
-                or existing.protocol != protocol.name
-                or existing.start_seed != protocol.seeds.start
-            ):
-                raise ConfigurationError(f"Existing seed manifest is incompatible: {path}")
-            initial = existing.records
-
-        environment = RoboTwinEnvironment(
-            robotwin_root=args.robotwin_root,
-            task_name=task.name,
-            task_config=protocol.simulator.task_config,
-            step_limit=task.step_limit,
-            robotwin_eval_mode=protocol.simulator.robotwin_eval_mode,
-            instructions=protocol.instructions,
-            instruction_seed_offset=protocol.seeds.instruction_seed_offset,
-        )
-        manifest = generate_seed_manifest(
-            task=task.name,
-            protocol=protocol.name,
-            start_seed=protocol.seeds.start,
-            count=count,
-            validate=environment.validate_seed,
-            max_candidates=args.max_candidates,
-            initial_records=initial,
-            on_update=_seed_persist_callback(path, task.name, count),
-        )
-        save_seed_manifest(manifest, path)
-    return 0
-
-
-def _split_bounds(
-    protocol: ProtocolConfig,
-    split: str,
-    episodes: int | None,
-) -> tuple[int, int]:
-    if split == "pilot":
-        return 0, episodes or protocol.screening.pilot_episodes
-    if split == "confirmation":
-        count = episodes or protocol.screening.confirmation_episodes
-        return protocol.screening.pilot_episodes, count
-    if split == "smoke":
-        return 0, episodes or 1
-    if split == "reproduction":
-        return 0, episodes or protocol.screening.confirmation_episodes
-    raise ConfigurationError(f"Unsupported split {split!r}")
-
-
-def _episode_specs(
-    *,
-    protocol: ProtocolConfig,
-    task: str,
-    split: str,
-    episodes: int | None,
-    seed_dir: Path,
-) -> list[EpisodeSpec]:
-    offset, count = _split_bounds(protocol, split, episodes)
-    if protocol.seeds.mode == "expert_success":
-        path = _manifest_path(seed_dir, protocol.name, task)
-        manifest = load_seed_manifest(path)
-        if manifest.protocol != protocol.name or manifest.task != task:
-            raise ConfigurationError(f"Seed manifest does not match evaluation: {path}")
-        selected = manifest.successful[offset : offset + count]
-        missing_metadata = [record.seed for record in selected if record.episode_info is None]
-        if missing_metadata:
-            raise ConfigurationError(
-                f"Seed manifest {path} lacks episode metadata for seeds {missing_metadata}"
-            )
-        if len(selected) != count:
-            raise ConfigurationError(
-                f"Seed manifest {path} has {len(manifest.successful)} valid seeds; need {offset + count}"
-            )
-        return [
-            EpisodeSpec(
-                seed=record.seed,
-                episode_index=record.episode_index,
-                inference_seed=(record.seed + protocol.seeds.policy_seed_offset) % (2**32),
-                episode_info=record.episode_info,
-            )
-            for record in selected
-        ]
-
+def _episode_specs(protocol: ProtocolConfig, count: int) -> list[EpisodeSpec]:
     return [
         EpisodeSpec(
             seed=protocol.seeds.start + index,
             episode_index=index,
             inference_seed=(protocol.seeds.start + index + protocol.seeds.policy_seed_offset) % (2**32),
         )
-        for index in range(offset, offset + count)
+        for index in range(count)
     ]
 
 
@@ -727,7 +555,7 @@ def _base_pi05_eval_metrics(summary: dict[str, Any]) -> dict[str, int | float]:
     metrics: dict[str, int | float] = {
         "num_eval_episodes": episodes,
     }
-    if episodes <= 0:
+    if episodes <= 0 or summary.get("errors", 0):
         return metrics
 
     success_rate = successes / episodes
@@ -802,20 +630,13 @@ def command_evaluate(args: argparse.Namespace) -> int:
         checkpoint=args.checkpoint,
         device=args.device,
     )
-    seed_dir = Path(args.seed_dir)
     had_errors = False
 
     for task in tasks:
         task_root = output_root / task.name
         step_limit = protocol.simulator.resolve_step_limit(task.step_limit)
         result_path = task_root / "episodes.jsonl"
-        specs = _episode_specs(
-            protocol=protocol,
-            task=task.name,
-            split=args.split,
-            episodes=args.episodes,
-            seed_dir=seed_dir,
-        )
+        specs = _episode_specs(protocol, args.episodes or (1 if args.split == "smoke" else 25))
         rollout_backend = (
             "lerobot_async_vector"
             if args.num_envs > 1
@@ -829,6 +650,9 @@ def command_evaluate(args: argparse.Namespace) -> int:
             checkpoint_path=policy.checkpoint_path,
             task=task.name,
             split=args.split,
+            num_episodes=len(specs),
+            runtime_seed=runtime_seed,
+            run_seed=args.seed,
             step_limit=step_limit,
             native_task_step_limit=task.step_limit,
             execution_backend=rollout_backend,
@@ -868,12 +692,13 @@ def command_evaluate(args: argparse.Namespace) -> int:
             total_env_steps=0,
             total_chunk_steps=0,
         )
-        completed = completed_episode_keys(load_episode_records([result_path]))
+        previous = load_episode_records([result_path])
+        completed = completed_episode_keys(previous)
 
         pending = [
             spec
             for spec in specs
-            if (protocol.name, task.name, args.split, spec.seed) not in completed
+            if (protocol.name, task.name, args.split, spec.episode_index) not in completed
         ]
         if args.num_envs > 1:
 
@@ -895,6 +720,10 @@ def command_evaluate(args: argparse.Namespace) -> int:
                 ),
                 policy=policy,
                 specs=pending,
+                reserved_scene_seeds=(
+                    {spec.seed for spec in specs}
+                    | {record["seed"] for record in previous if record["status"] == "completed"}
+                ),
                 num_envs=args.num_envs,
                 protocol=protocol.name,
                 task=task.name,
@@ -983,70 +812,6 @@ def command_evaluate(args: argparse.Namespace) -> int:
     return int(had_errors)
 
 
-def _resolve_record_paths(values: Iterable[str]) -> list[Path]:
-    paths: list[Path] = []
-    for value in values:
-        path = Path(value)
-        if path.is_dir():
-            paths.extend(sorted(path.rglob("episodes.jsonl")))
-        else:
-            paths.append(path)
-    if not paths:
-        raise ConfigurationError("No episode JSONL files found")
-    return paths
-
-
-def command_summarize(args: argparse.Namespace) -> int:
-    paths = _resolve_record_paths(args.paths)
-    summaries = summarize_records(load_episode_records(paths))
-    if args.protocol_name:
-        summaries = [summary for summary in summaries if summary["protocol"] == args.protocol_name]
-    write_summaries(summaries, args.output_dir)
-    _json_print(summaries)
-    return 0
-
-
-def _load_summaries(path: str | Path) -> list[dict[str, Any]]:
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ConfigurationError("Summary JSON must contain a list of mappings")
-    return value
-
-
-def command_select(args: argparse.Namespace) -> int:
-    protocol, registry, _ = _load_configuration(args)
-    summaries = _load_summaries(args.summary)
-    if args.show_pilot_recheck:
-        tasks = pilot_recheck_tasks(
-            summaries=summaries,
-            protocol=protocol.name,
-            required_episodes=protocol.screening.pilot_episodes,
-            low=protocol.screening.pilot_recheck_low,
-            high=protocol.screening.pilot_recheck_high,
-        )
-        _json_print({"pilot_recheck_tasks": tasks})
-        return 0
-
-    selected = select_tasks(
-        summaries=summaries,
-        registry=registry,
-        selection=protocol.selection,
-        protocol=protocol.name,
-        required_episodes=protocol.screening.confirmation_episodes,
-    )
-    _json_print(selected)
-    if args.dry_run:
-        return 0
-    write_selection_manifest(
-        selected=selected,
-        protocol_name=protocol.name,
-        selection=protocol.selection,
-        required_episodes=protocol.screening.confirmation_episodes,
-        path=args.output,
-    )
-    return 0
-
-
 def _add_config_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--protocol", type=Path, default=DEFAULT_PROTOCOL)
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
@@ -1064,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="robotwin-benchmark",
         description=(
             "RoboTwin 2.0 benchmark: AnchorQ and DSRL training, pi0.5 "
-            "evaluation and task screening"
+            "evaluation on six tasks"
         ),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1079,7 +844,6 @@ def build_parser() -> argparse.ArgumentParser:
     list_tasks = subparsers.add_parser("list-tasks")
     _add_config_arguments(list_tasks)
     list_tasks.add_argument("--tasks", nargs="+")
-    list_tasks.add_argument("--include-excluded", action="store_true")
     list_tasks.add_argument("--json", action="store_true")
     list_tasks.set_defaults(handler=command_list_tasks)
 
@@ -1094,23 +858,6 @@ def build_parser() -> argparse.ArgumentParser:
         default="handover the microphone",
     )
     policy_smoke.set_defaults(handler=command_policy_smoke)
-
-    prepare = subparsers.add_parser("prepare-seeds")
-    _add_config_arguments(prepare)
-    _add_task_arguments(prepare)
-    prepare.add_argument(
-        "--robotwin-root",
-        type=Path,
-        default=Path(os.environ.get("ROBOTWIN_ROOT", "/opt/robotwin")),
-    )
-    prepare.add_argument(
-        "--output-dir",
-        type=Path,
-        default=DEFAULT_ARTIFACTS / "seeds",
-    )
-    prepare.add_argument("--count", type=_positive_int_arg)
-    prepare.add_argument("--max-candidates", type=_positive_int_arg)
-    prepare.set_defaults(handler=command_prepare_seeds)
 
     evaluate = subparsers.add_parser("evaluate")
     _add_config_arguments(evaluate)
@@ -1146,15 +893,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument(
         "--split",
-        choices=("pilot", "confirmation", "reproduction", "smoke"),
-        default="pilot",
+        choices=("reproduction", "smoke"),
+        default="reproduction",
     )
     evaluate.add_argument("--episodes", type=_positive_int_arg)
-    evaluate.add_argument(
-        "--seed-dir",
-        type=Path,
-        default=DEFAULT_ARTIFACTS / "seeds",
-    )
     evaluate.add_argument(
         "--output-dir",
         type=Path,
@@ -1291,23 +1033,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train_dsrl.set_defaults(handler=command_train_dsrl)
 
-    summarize = subparsers.add_parser("summarize")
-    summarize.add_argument("paths", nargs="+")
-    summarize.add_argument("--output-dir", type=Path, required=True)
-    summarize.add_argument("--protocol-name")
-    summarize.set_defaults(handler=command_summarize)
-
-    select = subparsers.add_parser("select")
-    _add_config_arguments(select)
-    select.add_argument("--summary", type=Path, required=True)
-    select.add_argument(
-        "--output",
-        type=Path,
-        default=DEFAULT_ARTIFACTS / "selected_tasks.yaml",
-    )
-    select.add_argument("--dry-run", action="store_true")
-    select.add_argument("--show-pilot-recheck", action="store_true")
-    select.set_defaults(handler=command_select)
     return parser
 
 

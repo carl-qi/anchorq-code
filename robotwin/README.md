@@ -25,19 +25,23 @@ python robotwin/scripts/launch.py --method anchorq --dry-run    # print the comm
 Options (`--gpus`, `--tasks`, `--seeds`, `--offline`, ...):
 `python robotwin/scripts/launch.py --help`.
 
-## Tables
+Each command schedules one run per selected method, task and seed. The default
+uses all six tasks and seeds 0–3. `--list` shows the fixed scene or policy
+seeds. Evaluations use 25 held-out episodes. AnchorQ runs 17,000 decisions
+of up to 30 environment steps and evaluates every 2,000 decisions (the last
+scheduled evaluation is at 16,000). DSRL runs 10,000 decisions of up to 50
+steps and evaluates every 2,000 decisions.
 
-```bash
-E=ENTITY P=anchorq-robotwin
-python scripts/export_wandb_curves.py $E/$P --group anchorq_robotwin6 --state finished \
-    --suite robotwin6 --method anchorq --env-steps-per-x 30
-python scripts/export_wandb_curves.py $E/$P --group dsrl_bimanual10 --group dsrl_selected10 --state finished \
-    --suite robotwin6 --method dsrl --env-steps-per-x 50 --duplicates all
-python scripts/export_wandb_curves.py $E/$P --group pi05_zeroshot_bimanual10 --group pi05_zeroshot_easy31 \
-    --state finished --suite robotwin6 --method pi05_zeroshot --kind constant --duplicates all
+Per-run metrics and episode records are written under
+`robotwin/artifacts/reproduce/`. Use the recorded decision and step counts
+when comparing checkpoints. In zero-shot evaluation, the episode index
+identifies the trial on resume. Its seed records the scene actually executed,
+including replacements for scenes the simulator could not initialize.
 
-python scripts/paper_tables.py --curves-dir results/my_curves --table robotwin --rule paper
-```
+The earlier RoboTwin table script selected DSRL runs by final score across
+overlapping sweeps and paired them by rank to calculate its standard error.
+The launcher uses the first scheduled run for each task and seed. The paper's
+aggregate is reported in [Table 1](https://arxiv.org/html/2610.22852v2#S4.T1).
 
 ## Tests
 

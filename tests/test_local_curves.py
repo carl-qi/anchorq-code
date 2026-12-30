@@ -31,7 +31,6 @@ def _load_module(name, path):
 
 
 lc = _load_module("export_local_curves", ROOT / "scripts" / "export_local_curves.py")
-pt = _load_module("paper_tables", ROOT / "scripts" / "paper_tables.py")
 
 
 # --------------------------------------------------------------------------
@@ -210,10 +209,12 @@ def test_a_relaunch_in_place_keeps_the_earlier_attempt(tmp_path, monkeypatch, ca
     assert [r["success_rate"] for r in _rows(archived / "evaluations.csv")] == ["0.1", "0.2", "0.3"]
     assert [r["success_rate"] for r in _rows(run_dir / "evaluations.csv")] == ["0.4", "0.5", "0.6"]
 
-    newest = export(tmp_path)
+    with pytest.raises(SystemExit, match="multiple runs"):
+        export(tmp_path)
+    newest = export(tmp_path, "--duplicates", "latest")
     assert [(r["decision"], r["success_rate"]) for r in newest] == [("100", "0.4"), ("200", "0.5"), ("300", "0.6")]
     note = capsys.readouterr().err
-    assert "task 13 seed 2: 2 runs" in note and "previous_attempts/1" in note
+    assert "task 13 seed 2: using newest run" in note and "previous_attempts/1" in note
     both = export(tmp_path, "--duplicates", "all", "--overwrite")
     assert len(both) == 6 and {r["run"] for r in both} == {str(run_dir), str(archived)}
 
@@ -248,21 +249,18 @@ def export(tmp_path, *argv, root=None):
     return _rows(out / "mysuite__mine.csv")
 
 
-def test_round_trip_into_paper_tables(tmp_path):
+def test_exported_local_evaluations(tmp_path):
     runs = tmp_path / "runs"
     make_run(runs / "preset" / "t1_s0", 1, 0, (0, 0.0), (2000, 0.2), (4000, 0.4))
     make_run(runs / "preset" / "t1_s1", 1, 1, (0, 0.0), (2000, 0.3), (4000, 0.5))
     make_run(runs / "preset_t2_s0_2026-01-01_00-00-00", 2, 0, (2000, 0.2), (4000, 0.4))  # DSRL's layout
     make_run(runs / "preset_t2_s1_2026-01-01_00-00-00", 2, 1, (2000, 0.3), (4000, 0.5))
     rows = export(tmp_path, "--group", "g")
-    assert list(rows[0]) == list(pt.REQUIRED_COLUMNS)
+    assert list(rows[0]) == list(lc.wc.COLUMNS)
     assert [(r["task_id"], r["seed"], r["decision"], r["success_rate"]) for r in rows[:3]] == [
         ("1", "0", "0", "0.0"), ("1", "0", "2000", "0.2"), ("1", "0", "4000", "0.4"),
     ]
     assert len(rows) == 10 and {r["kind"] for r in rows} == {"curve"} and {r["method"] for r in rows} == {"mine"}
-    data = pt.load_curves(tmp_path / "curves")
-    cell = pt.compute_cell(data, "mysuite", "mine", 30_000, "interp", pt.Settings())
-    assert cell.mean == pytest.approx(0.35) and cell.n_seeds == 2
 
 
 def test_the_group_selects_runs_and_mixed_groups_need_it(tmp_path):
@@ -301,8 +299,8 @@ def test_relaunched_runs_follow_the_wandb_rules(tmp_path):
     runs = tmp_path / "runs"
     make_run(runs / "old", 1, 0, (0, 0.0), (2000, 0.1), (4000, 0.2), started="2026-01-01T00:00:00+00:00")
     make_run(runs / "new", 1, 0, (0, 0.0), (2000, 0.5), started="2026-01-02T00:00:00+00:00")
-    merged = export(tmp_path)
-    assert [(r["decision"], r["success_rate"]) for r in merged] == [("0", "0.0"), ("2000", "0.5")]
+    with pytest.raises(SystemExit, match="multiple runs"):
+        export(tmp_path)
     both = export(tmp_path, "--duplicates", "all", "--overwrite")
     assert len(both) == 5 and {pathlib.Path(r["run"]).name for r in both} == {"old", "new"}
 
@@ -318,13 +316,13 @@ def test_runs_without_config_or_evaluations_are_skipped(tmp_path, capsys):
     assert "no_config (no config.yaml)" in err and "just_started (no evaluation yet)" in err
 
 
-def test_tasks_filter_and_seed_renumbering(tmp_path):
+def test_tasks_filter_preserves_seed_ids(tmp_path):
     runs = tmp_path / "runs"
     for task in (1, 2):
         for seed in (3, 7):
             make_run(runs / f"t{task}_s{seed}", task, seed, (2000, 0.5))
-    rows = export(tmp_path, "--tasks", "2", "--renumber-seeds")
-    assert [(r["task_id"], r["seed"]) for r in rows] == [("2", "0"), ("2", "1")]
+    rows = export(tmp_path, "--tasks", "2")
+    assert [(r["task_id"], r["seed"]) for r in rows] == [("2", "3"), ("2", "7")]
 
 
 @pytest.mark.parametrize(

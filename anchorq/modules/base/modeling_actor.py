@@ -33,7 +33,6 @@ class BaseActor(nn.Module):
         if self.action_space is not None:
             if isinstance(self.action_space, gym.spaces.Box):
                 # if the action space is inf/-inf, we do not normalize for now
-                # TODO: allow users to specify a normalization range
                 if np.isinf(self.action_space.low).any() or np.isinf(self.action_space.high).any():
                     print("action space is inf/-inf, not normalizing")
                     self.normalize_actions = False

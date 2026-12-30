@@ -4,8 +4,8 @@
 For every run of the selected group(s), reads one evaluation metric (default
 ``eval/success_rate``) against one step metric (default
 ``train/total_chunk_steps``) and writes ``<out-dir>/<suite>__<method>.csv``
-(format: the "Input format" section of ``scripts/paper_tables.py``). Each run
-must be one (task, seed); both are read from the run config (``env.task_id``
+for ``scripts/paper_tables.py``. Each run must represent one task and seed.
+Both are read from the run config (``env.task_id``
 and ``training.seed`` by default) or from the run name. For ``--kind constant``
 (evaluation-only runs) the value is the metric in the run summary, i.e. its
 final value, or else the last value in the run history.
@@ -25,9 +25,6 @@ Examples
         --suite libero15 --method pi05_zeroshot --kind constant
     # check what would be exported, without reading any history
     python scripts/export_wandb_curves.py ENTITY/PROJECT --group my_dsrl --suite hard10 --method dsrl --dry-run
-    # RoboTwin DSRL pooled from two sweeps (decisions of 50 env steps)
-    python scripts/export_wandb_curves.py ENTITY/PROJECT --group my_dsrl_a --group my_dsrl_b \\
-        --suite robotwin6 --method dsrl --env-steps-per-x 50 --duplicates all
     # then tabulate results/my_curves
     python scripts/paper_tables.py
 
@@ -36,22 +33,11 @@ Step axis
 The ``decision`` column counts 10-env-step LIBERO decisions. A row's decision
 is ``(x + --x-offset) * --env-steps-per-x / 10``, where x is the step metric.
 The defaults (offset 0, 10 env steps per x) fit ``train/total_chunk_steps``
-of LIBERO runs. RoboTwin decisions execute 30 env steps (AnchorQ) or 50
-(DSRL): pass ``--env-steps-per-x 30`` or ``50``. Use ``--env-steps-per-x 1``
-for a metric that counts env steps.
+of LIBERO runs. Use ``--env-steps-per-x 1`` for a metric that counts env steps.
 
-Several runs of one (task, seed)
---------------------------------
-These are typically a crashed attempt and its relaunch. ``--duplicates``
-selects what happens:
-
-- ``merge`` (default): the newest run wins. Older runs only fill in
-  evaluations from before the newest run's first one.
-- ``latest``: keep the newest run only.
-- ``all``: keep every run, with an extra ``run`` column holding the run id.
-  Only best-of-N selection in ``paper_tables.py`` tells such runs apart:
-  ``--best-runs-per-task N``, or by default the robotwin6 ``dsrl`` row,
-  which pools two sweeps.
+Each task and seed identifies one run. Duplicate attempts produce an error by
+default. Use --duplicates all to export raw attempts with their run IDs, or
+--duplicates latest to explicitly export only the newest attempt.
 """
 
 from __future__ import annotations
@@ -71,24 +57,16 @@ from dataclasses import dataclass, field
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_OUT_DIR = REPO_ROOT / "results" / "my_curves"
-COLUMNS = ("method", "task_id", "seed", "decision", "success_rate", "kind")
+COLUMNS = ("method", "task_id", "seed", "decision", "success_rate", "kind", "run")
 ENV_STEPS_PER_DECISION = 10  # the decision axis of paper_tables.py
 DEFAULT_X_METRIC = "train/total_chunk_steps"
 DEFAULT_Y_METRIC = "eval/success_rate"
 DEFAULT_TASK_KEYS = ("env.task_id", "task_id")
 DEFAULT_SEED_KEYS = ("training.seed", "seed")
-# Task lists of the registered suites, as in paper_tables.SUITES (a test keeps them equal).
+# The two published LIBERO splits.
 KNOWN_SUITES = {
     "libero15": ("13", "31", "35", "41", "43", "44", "49", "52", "69", "73", "74", "75", "78", "79", "81"),
     "hard10": ("1", "3", "18", "25", "36", "37", "49", "63", "69", "78"),
-    "robotwin6": (
-        "handover_block",
-        "handover_mic",
-        "place_cans_plasticbox",
-        "lift_pot",
-        "place_can_basket",
-        "move_can_pot",
-    ),
 }
 NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 RETRY_BACKOFF_SECONDS = 2.0  # first retry waits this long, then doubles
@@ -274,42 +252,32 @@ def resolve_duplicates(curves, mode):
         if len(members) == 1 or mode == "all":
             kept.extend(members)
             continue
-        members.sort(key=lambda c: (c.created_at or "", natural_key(c.name), c.id))
-        newest = members[-1]
-        points = list(newest.points)
-        if mode == "merge" and all(x is not None for x, _y in points):
-            start = min(x for x, _y in points)
-            for older in reversed(members[:-1]):
-                prefix = [(x, y) for x, y in older.points if x is not None and x < start]
-                if prefix:
-                    points = prefix + points
-                    start = min(x for x, _y in prefix)
-        kept.append(RunCurve(newest.id, newest.name, newest.created_at, task, seed, newest.run, points))
-        names = ", ".join(c.name or c.id for c in members)
-        notes.append(f"task {task} seed {seed}: {len(members)} runs ({names}); {mode} -> {newest.name or newest.id}")
+        names = ", ".join(c.id for c in members)
+        if mode != "latest":
+            raise SystemExit(f"task {task} seed {seed} has multiple runs ({names}); select a run or use --duplicates all")
+        newest = max(members, key=lambda c: (c.created_at or "", natural_key(c.name), c.id))
+        kept.append(newest)
+        notes.append(f"task {task} seed {seed}: using newest run {newest.id} of {names}")
     return kept, notes
 
 
-def csv_rows(curves, method, kind, renumber_seeds=False, with_run=False):
-    seeds = sorted({c.seed for c in curves}, key=natural_key)
-    seed_map = {s: str(i) for i, s in enumerate(seeds)} if renumber_seeds else {s: s for s in seeds}
+def csv_rows(curves, method, kind):
     rows = []
     for curve in curves:
         for decision, value in curve.points:
             row = {
                 "method": method,
                 "task_id": curve.task,
-                "seed": seed_map[curve.seed],
+                "seed": curve.seed,
                 "decision": "" if decision is None else fmt_number(decision),
                 "success_rate": repr(float(value)),
                 "kind": kind,
+                "run": curve.id,
             }
-            if with_run:
-                row["run"] = curve.id
             rows.append(row)
     # A stable sort keeps the logged order of repeated evaluations within a run.
     rows.sort(
-        key=lambda r: (natural_key(r["task_id"]), natural_key(r["seed"]), float(r["decision"] or 0), r.get("run", ""))
+        key=lambda r: (natural_key(r["task_id"]), natural_key(r["seed"]), float(r["decision"] or 0), r["run"])
     )
     return rows
 
@@ -325,7 +293,7 @@ def parse_args(argv=None):
         default=[],
         help="keep only runs in this state, e.g. finished, crashed, failed, running (repeatable; default: all)",
     )
-    parser.add_argument("--suite", required=True, help="suite name for the output, e.g. libero15, hard10 or robotwin6")
+    parser.add_argument("--suite", required=True, help="suite name for the output, e.g. libero15 or hard10")
     parser.add_argument("--method", required=True, help="method key for the output, e.g. anchorq")
     parser.add_argument("--kind", choices=("curve", "constant"), default="curve")
     parser.add_argument("--x-metric", default=DEFAULT_X_METRIC, help="step metric (default: %(default)s)")
@@ -335,7 +303,7 @@ def parse_args(argv=None):
         "--env-steps-per-x",
         type=float,
         default=float(ENV_STEPS_PER_DECISION),
-        help="env steps per unit of the step metric (default: 10, one LIBERO decision; RoboTwin: 30 or 50)",
+        help="env steps per unit of the step metric (default: 10, one LIBERO decision)",
     )
     parser.add_argument("--y-percent", action="store_true", help="the metric is in percent; divide it by 100")
     parser.add_argument(
@@ -351,8 +319,7 @@ def parse_args(argv=None):
     parser.add_argument("--task-from-name", metavar="REGEX", help="read the task from the run name: group 1 of REGEX")
     parser.add_argument("--seed-from-name", metavar="REGEX", help="read the seed from the run name: group 1 of REGEX")
     parser.add_argument("--tasks", help="comma-separated tasks to keep (default: all)")
-    parser.add_argument("--duplicates", choices=("merge", "latest", "all"), default="merge")
-    parser.add_argument("--renumber-seeds", action="store_true", help="relabel seeds 0, 1, ... in sorted order")
+    parser.add_argument("--duplicates", choices=("error", "latest", "all"), default="error")
     parser.add_argument("--samples", type=int, help="read a W&B-sampled history of N rows instead of the full one")
     parser.add_argument("--workers", type=int, default=4, help="runs read in parallel (default: 4)")
     parser.add_argument("--retries", type=int, default=3, help="retries per run on API errors (default: 3)")
@@ -472,21 +439,20 @@ def main(argv=None, api=None):
         hint = "" if args.y_percent else " (pass --y-percent if the metric is in percent)"
         raise SystemExit(f"{args.y_metric} must be a fraction in [0, 1]; run {bad[0][0]} logged {bad[0][1]}{hint}")
 
-    write_curves(curves, out_path, args.method, args.kind, args.suite, args.duplicates, args.renumber_seeds)
+    write_curves(curves, out_path, args.method, args.kind, args.suite, args.duplicates)
     return 0
 
 
-def write_curves(curves, out_path, method, kind, suite, duplicates="merge", renumber_seeds=False):
+def write_curves(curves, out_path, method, kind, suite, duplicates="error"):
     """Resolve duplicate (task, seed) runs, write ``out_path`` and print a summary
     (also used by scripts/export_local_curves.py)."""
     curves, notes = resolve_duplicates(curves, duplicates)
     for note in notes:
         print(f"[duplicates] {note}", file=sys.stderr)
-    rows = csv_rows(curves, method, kind, renumber_seeds, with_run=duplicates == "all")
+    rows = csv_rows(curves, method, kind)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", newline="") as handle:
-        fields = COLUMNS + (("run",) if duplicates == "all" else ())
-        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
+        writer = csv.DictWriter(handle, fieldnames=COLUMNS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

@@ -1,12 +1,11 @@
-#@package _global_
+# KL-regularized DSRL Gaussian noise policy.
 defaults:
-  - base
+  - mlp_schema
   - _self_
 
-# FRS App. E.3.2 (KL-based DSRL) policy preset. Overrides:
-# - hidden_dims (128, 128, 128)              (paper Table 1)
-# - use_tanh_output=false                    (paper Table 1: Tanh-squashed = False)
-# - log_std_init = log(0.01) ~ -4.605        (paper Table 1: Initial std scale = 0.01)
+log_std_min: -20.0
+log_std_max: 2.0
+deterministic: false
 use_tanh_output: false
 log_std_init: -4.6051701859880918  # log(0.01)
 

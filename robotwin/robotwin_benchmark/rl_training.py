@@ -212,7 +212,7 @@ class RLTrainingConfig:
     total_outer_steps: int
     # Actions executed per decision. None = inherit the evaluation protocol (50).
     # Overridable HERE rather than in protocol_model_card.yaml on purpose: that
-    # file is the frozen selection/eval contract every reproduction artifact and
+    # file is the evaluation protocol every reproduction artifact and
     # the model-card alignment depend on, so training must not mutate it.
     execution_horizon: int | None
     anchors: AnchorConfig

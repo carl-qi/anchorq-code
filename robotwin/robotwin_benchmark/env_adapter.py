@@ -20,7 +20,7 @@ import numpy as np
 import yaml
 
 from .config import InstructionConfig
-from .types import ACTION_DIM, CAMERA_NAMES, EnvironmentStep, RobotObservation, SeedValidation
+from .types import ACTION_DIM, CAMERA_NAMES, EnvironmentStep, RobotObservation
 
 
 class RoboTwinRuntimeError(RuntimeError):
@@ -286,46 +286,6 @@ class RoboTwinEnvironment:
                     f"the success predicate: {before_steps} -> {after_steps}"
                 ) from exc
             return cls._successful(task), episode_info
-
-    def validate_seed(self, seed: int, episode_index: int) -> SeedValidation:
-        """Run RoboTwin's scripted expert once and record whether the seed is valid."""
-        task = self._new_task()
-        episode_info: dict[str, Any] | None = None
-        try:
-            self._setup(task, seed, episode_index)
-            initially_successful, initializer_info = self._initial_success(task)
-            episode_info = initializer_info
-            if initially_successful:
-                raise RoboTwinRuntimeError(
-                    f"Initial state for {self.task_name}, seed {seed} already satisfies the success predicate"
-                )
-            with _torch_grad_enabled():
-                expert_info = task.play_once()
-            if isinstance(expert_info, dict) and isinstance(expert_info.get("info"), dict):
-                episode_info = expert_info["info"]
-            if episode_info is None:
-                raise RoboTwinRuntimeError(
-                    f"Expert rollout for {self.task_name}, seed {seed} did not return episode metadata"
-                )
-            success = bool(getattr(task, "plan_success", False)) and self._successful(task)
-            return SeedValidation(
-                task=self.task_name,
-                seed=seed,
-                episode_index=episode_index,
-                expert_success=success,
-                episode_info=episode_info,
-            )
-        except Exception as exc:
-            return SeedValidation(
-                task=self.task_name,
-                seed=seed,
-                episode_index=episode_index,
-                expert_success=False,
-                episode_info=episode_info,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-        finally:
-            self._close_task(task, clear_cache=True)
 
     def _generate_instruction(self, seed: int, episode_info: dict[str, Any]) -> str:
         if self.instructions.mode == "task_name":

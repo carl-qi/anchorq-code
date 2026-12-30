@@ -2,13 +2,11 @@
 # Each outer decision builds one flow-reversed noise anchor per coarse action,
 #   z_c = reverse_flow(s, reference(c)),
 # and a critic ensemble scores Q(s, z_c). Behavior is epsilon-greedy over the
-# anchors, optionally refined by particle tilting around them. Targets use a
+# anchors, refined by particle tilting around them. Targets use a
 # random subset of Polyak-averaged target critics (REDQ-style). There is no
 # entropy-trained actor.
 #
-# The online_algorithm defaults (algorithm/frs_candidate_q.yaml) are the base
-# candidate-Q configuration, not the paper's AnchorQ settings: the paper presets
-# live in configs/experiment/ and are applied on top of this file.
+# The split presets select the task, seed, training budget and demonstrations.
 
 defaults:
   - _self_
@@ -20,9 +18,8 @@ hydra:
 
 env:
   env_name: libero_90
-  task_id: 28
+  task_id: 13
   max_episode_steps: 400
-  use_gt_rewards: true
   dino_image_keys: ["observation/image", "observation/wrist_image"]
   extra_keys_to_drop:
     - prompt
@@ -32,8 +29,6 @@ env:
   use_discrete_actions: true
   discrete_step_scale: 1.0
   coarse_action_space: cardinal
-  discrete_small_step_ratio: 0.5
-  discrete_rotation_step_scale: 1.0
   include_pi0_action: true
   # Required: a gripper toggle has no corresponding pi0 noise trajectory.
   override_gripper: false
@@ -43,14 +38,6 @@ env:
   pi0_checkpoint: gs://openpi-assets/checkpoints/pi05_libero
   pi0_replan_steps: 10
   pi0_flow_steps: 10
-  # FRS flow-solver for the FORWARD decode ONLY (policy latent->action, pi0.infer):
-  # "euler" (default) or "heun" (2nd-order). Reverse/candidate-gen ALWAYS stays euler
-  # (heun+latent_shrink=0.6 on the forward is calibrated to reproduce euler10).
-  frs_solver: euler
-  # Multiplicative shrink on the executed noise latent z just before the forward
-  # decode (z <- latent_shrink * z). 1.0 = no-op. Scales the whole latent vector,
-  # including the padding dims beyond the robot action.
-  latent_shrink: 1.0
   # Required so the candidate scored by Q is exactly what pi0 executes.
   frs_noise_sigma: 0.0
   # Keep null (random initial states). Pinning one demo scene defeats
@@ -69,7 +56,7 @@ training:
   chunk_size: null
   load_dir: null
   save_interval: 10000
-  seed: 100
+  seed: 0
   # Path stem (no suffix) of a recorded teleop demo. The loader appends
   # _raw.npz and rebuilds the FRS candidate bank for every demo observation via
   # pi0.reverse_flow (the demos store a coarse discrete_idx, not the bank).

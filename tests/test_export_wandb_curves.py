@@ -22,7 +22,6 @@ def _load_module(name, path):
 
 
 ex = _load_module("export_wandb_curves", ROOT / "scripts" / "export_wandb_curves.py")
-pt = _load_module("paper_tables", ROOT / "scripts" / "paper_tables.py")
 
 X, Y = "train/total_chunk_steps", "eval/success_rate"
 
@@ -85,7 +84,7 @@ def export(tmp_path, runs, *extra, api=None):
         return api, list(csv.DictReader(handle))
 
 
-def test_round_trip_into_paper_tables(tmp_path):
+def test_wandb_export_schema_and_group(tmp_path):
     runs = [
         run_for(1, 0, (2000, 0.2), (4000, 0.4)),
         run_for(1, 1, (2000, 0.3), (4000, 0.5)),
@@ -95,12 +94,10 @@ def test_round_trip_into_paper_tables(tmp_path):
     ]
     api, rows = export(tmp_path, runs)
     assert api.queries == [("me/proj", {"group": {"$in": ["g"]}}, "+created_at")]
-    assert list(rows[0]) == list(ex.COLUMNS) == list(pt.REQUIRED_COLUMNS)
+    assert list(rows[0]) == list(ex.COLUMNS)
+    assert {row["run"] for row in rows} == {run.id for run in runs[:4]}
     assert [(r["task_id"], r["seed"], r["decision"]) for r in rows[:2]] == [("1", "0", "2000"), ("1", "0", "4000")]
     assert len(rows) == 8 and {r["kind"] for r in rows} == {"curve"}
-    data = pt.load_curves(tmp_path)
-    cell = pt.compute_cell(data, "mysuite", "mine", 30_000, "interp", pt.Settings())
-    assert cell.mean == pytest.approx(0.35) and cell.n_seeds == 2
 
 
 def test_lazy_listing_is_turned_off_when_supported(tmp_path):
@@ -152,38 +149,12 @@ def test_duplicate_runs(tmp_path):
         new = run_for(1, 0, (4000, 0.5), (6000, 0.6), (8000, 0.7), created_at="2026-01-02T00:00:00")
         return [new, old]
 
-    _api, merged = export(tmp_path, attempts())
-    assert [(r["decision"], r["success_rate"]) for r in merged] == [
-        ("2000", "0.1"),
-        ("4000", "0.5"),
-        ("6000", "0.6"),
-        ("8000", "0.7"),
-    ]
+    with pytest.raises(SystemExit, match="multiple runs"):
+        export(tmp_path, attempts())
     _api, latest = export(tmp_path, attempts(), "--duplicates", "latest", "--overwrite")
     assert [r["decision"] for r in latest] == ["4000", "6000", "8000"]
     _api, both = export(tmp_path, attempts(), "--duplicates", "all", "--overwrite")
     assert len(both) == 6 and len({r["run"] for r in both}) == 2
-
-
-def test_robotwin_sweeps_pool_into_the_best_four_runs_per_task(tmp_path):
-    # RoboTwin DSRL decisions execute 50 env steps. Two sweeps share the first
-    # task; paper_tables.py keeps its 4 runs with the best final value.
-    tasks = pt.SUITES["robotwin6"]["tasks"]
-    first = [run_for(t, s, (5000, 0.2), (10000, 0.4), group="a") for t in tasks for s in range(4)]
-    later = {"group": "b", "created_at": "2026-01-02T00:00:00"}
-    second = [run_for(tasks[0], s, (5000, 0.6), (10000, 0.8), **later) for s in range(4)]
-    argv = ["me/proj", "--group", "a", "--group", "b", "--suite", "robotwin6", "--method", "dsrl"]
-    argv += ["--out-dir", str(tmp_path), "--env-steps-per-x", "50", "--duplicates", "all"]
-    assert ex.main(argv, api=FakeApi(first + second)) == 0
-    with open(tmp_path / "robotwin6__dsrl.csv", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert {r["decision"] for r in rows} == {"25000", "50000"}  # 250k and 500k env steps
-    assert len({r["run"] for r in rows if r["task_id"] == tasks[0]}) == 8
-    data = pt.load_curves(tmp_path)
-    settings = pt.curve_settings(data, "robotwin6", "dsrl")
-    assert settings.best_runs_per_task == 4
-    cell = pt.compute_cell(data, "robotwin6", "dsrl", 500_000, "interp", settings)
-    assert cell.mean == pytest.approx((0.8 + 5 * 0.4) / 6) and cell.n_seeds == 4
 
 
 def test_constant_runs_keep_their_last_evaluation(tmp_path):
@@ -212,10 +183,10 @@ def test_constant_runs_prefer_the_summary_value(tmp_path):
     assert [run.reads for run in runs] == [0, 0, 1]
 
 
-def test_seed_renumbering_and_task_filter(tmp_path):
+def test_task_filter_preserves_seeds(tmp_path):
     runs = [run_for(1, 1234, (2000, 0.1)), run_for(1, 42, (2000, 0.2)), run_for(5, 42, (2000, 0.3))]
-    _api, rows = export(tmp_path, runs, "--renumber-seeds", "--tasks", "1")
-    assert [(r["seed"], r["success_rate"]) for r in rows] == [("0", "0.2"), ("1", "0.1")]
+    _api, rows = export(tmp_path, runs, "--tasks", "1")
+    assert [(r["seed"], r["success_rate"]) for r in rows] == [("42", "0.2"), ("1234", "0.1")]
 
 
 def test_transient_errors_are_retried(tmp_path, monkeypatch):
@@ -272,7 +243,3 @@ def test_make_api_uses_wandb_ai_unless_wandb_base_url_is_set(monkeypatch):
         {"overrides": {}, "timeout": 30},
         {"overrides": {"base_url": "https://wandb.example.org"}, "timeout": 30},
     ]
-
-
-def test_suite_task_lists_match_paper_tables():
-    assert ex.KNOWN_SUITES == {name: spec["tasks"] for name, spec in pt.SUITES.items()}

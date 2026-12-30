@@ -11,8 +11,6 @@ with Hydra's compose API on the CPU and check that
 * the composed values are the hyperparameters logged by the paper runs
   (tests/fixtures/paper_run_configs.json) for every key the release still has;
   each remaining difference is listed below with the reason;
-* each preset composes to the same config as the explicit overrides of its arm
-  (``CASES``), the form in which the release was run against the original code;
 * training.warmstart_reward_offset reaches SerialRunner and sets the demo
   reward shift;
 * the entry scripts reject a preset of the other method, required values left
@@ -191,7 +189,6 @@ def test_preset_composes_with_its_base(name):
     assert cfg["training.num_envs"] == 1
     assert cfg["eval.eval_freq"] == 2000
     assert cfg["eval.eval_num_episodes"] == 25
-    assert cfg["env.use_gt_rewards"] is True
     if demo:
         assert cfg["training.warmstart_demo_path"] == DEMO
         assert cfg["training.warmstart_reward_offset"] == 0.0
@@ -205,10 +202,8 @@ def test_preset_composes_with_its_base(name):
         assert cfg["alg.online_alg_name"] == "frs_candidate_q"
 
 
-@pytest.mark.parametrize("base", ["dsrl_libero_config_kl_e32", "dsrl_libero_config"])
-def test_dsrl_schemas_type_the_config_without_hydra_warnings(base):
-    """policy/mlp.yaml and value_function/mlp.yaml list their schemas (register.py)
-    in their defaults; Hydra warns when a schema matches a config file by name."""
+def test_dsrl_schemas_type_the_config_without_hydra_warnings():
+    base = BASE["dsrl"]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
@@ -216,9 +211,8 @@ def test_dsrl_schemas_type_the_config_without_hydra_warnings(base):
     assert not [str(w.message) for w in caught if "ConfigStore" in str(w.message)]
     assert OmegaConf.get_type(cfg.value_function) is ValueFunctionConfig
     assert isinstance(cfg.value_function.mlp.dropout_rate, float)
-    if base == "dsrl_libero_config":  # the paper preset replaces policy/mlp.yaml
-        assert OmegaConf.get_type(cfg.policy) is PolicyConfig
-        assert isinstance(cfg.policy.log_std_init, float)  # policy/base.yaml writes 0
+    assert OmegaConf.get_type(cfg.policy) is PolicyConfig
+    assert isinstance(cfg.policy.log_std_init, float)
 
 
 @pytest.mark.parametrize("name", sorted(PRESETS))
@@ -263,6 +257,9 @@ NOT_LOGGED = {
 # (patterns, reason); SWITCHED_OFF below pins the logged values that make them inert.
 REMOVED = {
     "anchorq": [
+        (("env.use_gt_rewards",), "LIBERO training always uses environment rewards"),
+        (("env.frs_solver", "env.latent_shrink"), "Euler integration with unscaled noise in both splits"),
+        (("env.discrete_rotation_step_scale", "env.discrete_small_step_ratio"), "unused by cardinal steering"),
         (("alg.offline_alg_name", "training.num_offline_steps", "training.continue_training",
           "training.skip_online_rollouts"), "online training only (num_offline_steps=0)"),
         (("debug", "training.use_rnn", "model.sentence_model", "env.resize_image_to", "env.use_full_state"),
@@ -289,6 +286,8 @@ REMOVED = {
          "SAC actor / value networks; candidate-Q builds only its critic ensemble"),
     ],
     "dsrl": [
+        (("env.use_gt_rewards",), "LIBERO training always uses environment rewards"),
+        (("buffer.use_success_fail_buffer", "buffer.success_fail_sample_ratio"), "uniform replay for DSRL"),
         (("alg.offline_alg_name", "training.num_offline_steps", "training.continue_training",
           "training.skip_online_rollouts"), "online training only (num_offline_steps=0)"),
         (("debug", "training.use_rnn", "model.sentence_model", "model.impala_output_dim",
@@ -309,6 +308,9 @@ REMOVED = {
     ],
 }
 SWITCHED_OFF = {
+    "env.use_gt_rewards": True,
+    "env.frs_solver": "euler",
+    "env.latent_shrink": 1.0,
     "training.num_offline_steps": 0,
     "buffer.sample_ratio": 0,
     "buffer.use_success_fail_buffer": False,
@@ -398,116 +400,13 @@ def test_every_removed_pattern_is_needed(method):
 
 
 # --------------------------------------------------------------------------
-# Presets vs the explicit overrides of each arm
-# --------------------------------------------------------------------------
-
-_SHORT = [
-    "training.num_rollouts=60",
-    "online_algorithm.learning_starts=30",
-    "eval.eval_freq=1000000",
-    "eval.eval_on_first_step=false",
-    "eval.eval_record_video=false",
-    "training.save_interval=1000000",
-]
-_SHORT_ANCHORQ = _SHORT + ["++training.save_buffer_on_exit=false", "++training.save_buffer_every=0"]
-_EVAL_RUN = [
-    "env.max_episode_steps=100",
-    "training.num_rollouts=60",
-    "online_algorithm.learning_starts=30",
-    "eval.eval_freq=25",
-    "eval.eval_on_first_step=true",
-    "eval.eval_num_episodes=2",
-    "eval.eval_record_video=true",
-    "training.save_interval=30",
-]
-_ANCHORQ15 = [
-    "env.task_id=79",
-    "training.seed=0",
-    "online_algorithm.particle_mode=tilt",
-    "online_algorithm.particle_temperature=0.3",
-    "online_algorithm.particle_count=32",
-    "online_algorithm.candidate_noise_sigma=0",
-    "online_algorithm.random_prior_functions=true",
-    "online_algorithm.pooled_critic_features=false",
-    "online_algorithm.adaptive_beta_from_sigma_q=true",
-    "online_algorithm.rpf_prior_scale=2",
-    "online_algorithm.adaptive_sigma_from_sigma_q=true",
-    "online_algorithm.sigma_min=0.05",
-    "online_algorithm.sigma_max=0.3",
-    "online_algorithm.target_critic_reduction=mean",
-]
-_DSRL15 = ["env.use_gt_rewards=true", "dsrl.action_exec_len=10", "env.task_id=79", "training.seed=0"]
-
-# case -> (preset, arm overrides, short-run overrides). ``arm`` sets the paper
-# arm on the base config; the preset run gets the same task, seed and demo.
-CASES = {
-    "A": ("anchorq_libero15", _ANCHORQ15,
-          _SHORT_ANCHORQ + ["online_algorithm.num_updates_per_train_step=10", "logging.wandb_name=case_A"]),
-    "C": ("anchorq_hard10", [
-        "env.task_id=3",
-        "training.seed=0",
-        f"training.warmstart_demo_path={DEMO}",
-        "online_algorithm.candidate_noise_sigma=0.0",
-        "online_algorithm.num_updates_per_train_step=10",
-        "online_algorithm.particle_mode=tilt",
-        "online_algorithm.particle_sigma=0.5",
-        "online_algorithm.particle_sigma_start=-1.0",
-        "online_algorithm.particle_sigma_anneal_steps=0",
-        "online_algorithm.particle_count=32",
-        "online_algorithm.particle_include_center=true",
-        "online_algorithm.particle_tilt_target=true",
-        "online_algorithm.adaptive_beta_from_sigma_q=true",
-        "online_algorithm.adaptive_beta_sigma_floor=0.001",
-        "online_algorithm.adaptive_sigma_from_sigma_q=true",
-        "online_algorithm.sigma_min=0.05",
-        "online_algorithm.sigma_max=0.3",
-        "online_algorithm.random_prior_functions=true",
-        "online_algorithm.rpf_prior_scale=2",
-        "online_algorithm.pooled_critic_features=false",
-        "online_algorithm.num_critics=10",
-        "online_algorithm.n_critics_to_sample=2",
-        "online_algorithm.critic_reduction=mean",
-        "online_algorithm.target_critic_reduction=mean",
-    ], _SHORT_ANCHORQ + ["logging.wandb_name=case_C"]),
-    "D": ("anchorq_libero15", _ANCHORQ15, _EVAL_RUN + [
-        "online_algorithm.num_updates_per_train_step=10",
-        "++training.save_buffer_on_exit=true",
-        "++training.save_buffer_every=0",
-        "logging.wandb_name=case_D",
-    ]),
-    "B": ("dsrl_libero15", _DSRL15, _SHORT + ["logging.wandb_name=case_B"]),
-    "E": ("dsrl_libero15", _DSRL15, _EVAL_RUN + ["logging.wandb_name=case_E"]),
-    "F": ("dsrl_hard10", [
-        "env.use_gt_rewards=true",
-        "dsrl.action_exec_len=10",
-        "env.task_id=3",
-        f"training.warmstart_demo_path={DEMO}",
-        "training.seed=0",
-    ], _SHORT + ["logging.wandb_name=case_F"]),
-}
-# The arms with a demo ran with the current automatic reward shift (null); the
-# presets reproduce the paper runs, which loaded the demo rewards unshifted.
-CASE_DIFFERENCES = {
-    "C": {"training.warmstart_reward_offset": (None, 0.0)},
-    "F": {"training.warmstart_reward_offset": (None, 0.0)},
-}
-_RUN_IDENTITY = ("env.task_id", "training.seed", "training.warmstart_demo_path")
-
-
-def compare_case(preset: str, arm: list, short: list) -> dict:
-    """Differences between the base config with an arm's explicit overrides and
-    the preset with the same task / seed / demo (both with ``short`` appended)."""
-    method = _method(preset)
-    identity = [o for o in arm if o.split("=", 1)[0] in _RUN_IDENTITY]
-    explicit = _compose(BASE[method], tuple(arm + short))
-    from_preset = _compose(BASE[method], tuple([f"+experiment={preset}"] + identity + short))
-    return _differences(explicit, from_preset)
-
-
-@pytest.mark.parametrize("case", sorted(CASES))
-def test_preset_composes_like_the_explicit_overrides_of_its_arm(case):
-    preset, arm, short = CASES[case]
-    assert compare_case(preset, arm, short) == CASE_DIFFERENCES.get(case, {})
+# The public LIBERO default uses the same algorithm as both split presets.
+def test_default_anchorq_uses_adaptive_particles():
+    cfg = _compose(BASE["anchorq"])
+    assert cfg["online_algorithm.particle_mode"] == "tilt"
+    assert cfg["online_algorithm.particle_count"] == 32
+    assert cfg["online_algorithm.adaptive_beta_from_sigma_q"] is True
+    assert cfg["online_algorithm.adaptive_sigma_from_sigma_q"] is True
 
 
 # --------------------------------------------------------------------------

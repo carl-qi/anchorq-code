@@ -2,7 +2,6 @@
 defaults:
   - mlp_schema  # anchorq/configs/register.py
   - _self_
-  - base
 
 # MLP Value Function Configuration
 mlp:

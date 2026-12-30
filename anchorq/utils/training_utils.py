@@ -10,9 +10,6 @@ from omegaconf import DictConfig, OmegaConf
 
 from anchorq.modules.mlp import MLPActor, MLPActorConfig, MLPCritic, MLPCriticConfig
 
-from anchorq.buffers.replay_buffer import ReplayBuffer
-from anchorq.buffers.success_failure_replay_buffer import SuccessFailureReplayBuffer
-
 # Setup imports
 from transformers import AutoModel, AutoImageProcessor
 from anchorq.utils.env_utils import make_env
@@ -218,64 +215,6 @@ class TrainingComponents:
     success_bonus_fn: Any = None
 
 
-def create_buffer(
-    sampler: Any,
-    use_gt_rewards: bool,
-    use_relative_rewards: bool,
-    capacity: int,
-    remove_obs_keys: list,
-    post_transforms: list,
-    use_success_fail_buffer: bool = False,
-    success_fail_sample_ratio: float = 0.5,
-) -> Any:
-    """
-    Create an in-memory replay buffer for online training with environment rewards.
-
-    Args:
-        sampler: Sampler for the buffer
-        use_gt_rewards: Unused (environment rewards are always stored as-is)
-        use_relative_rewards: Unused (only meaningful with a learned reward model)
-        capacity: Buffer capacity
-        remove_obs_keys: Keys to remove from observations
-        post_transforms: Post-transforms to apply
-        use_success_fail_buffer: If True, create a SuccessFailureReplayBuffer made of two
-            ReplayBuffers of ``capacity`` each
-        success_fail_sample_ratio: Ratio for sampling from success vs failure buffer (default 0.5)
-
-    Returns:
-        Configured replay buffer
-    """
-
-    def _create_single_buffer():
-        """Helper to create a single in-memory buffer instance."""
-        return ReplayBuffer(
-            capacity=capacity,
-            remove_obs_keys=remove_obs_keys,
-            post_transforms=post_transforms,
-            sampler=sampler,
-        )
-
-    if not use_success_fail_buffer:
-        # Standard single buffer
-        logger.info(f"Creating standard buffer (capacity={capacity})")
-        return _create_single_buffer()
-    else:
-        # Success/Failure buffer with two underlying buffers
-        logger.info(f"Creating SuccessFailureReplayBuffer with sample_ratio={success_fail_sample_ratio}")
-        logger.info(f"  Success buffer capacity: {capacity}")
-        logger.info(f"  Failure buffer capacity: {capacity}")
-        success_buffer = _create_single_buffer()
-        failure_buffer = _create_single_buffer()
-
-        return SuccessFailureReplayBuffer(
-            success_buffer=success_buffer,
-            failure_buffer=failure_buffer,
-            sample_ratio=success_fail_sample_ratio,
-            remove_obs_keys=remove_obs_keys,
-            sampler=sampler,
-        )
-
-
 def apply_warmstart_demo_overrides(cfg: DictConfig) -> None:
     """If ``training.warmstart_demo_path`` is set, read metadata from the demo
     file and override the matching env/dsrl config knobs in-place.
@@ -430,9 +369,6 @@ def setup_training(
     use_discrete_actions = getattr(cfg.env, "use_discrete_actions", False)
     discrete_step_scale = getattr(cfg.env, "discrete_step_scale", 0.5)
     coarse_action_space = str(getattr(cfg.env, "coarse_action_space", "cardinal"))
-    discrete_small_step_ratio = float(getattr(cfg.env, "discrete_small_step_ratio", 0.5))
-    _rotation_scale = getattr(cfg.env, "discrete_rotation_step_scale", None)
-    discrete_rotation_step_scale = None if _rotation_scale is None else float(_rotation_scale)
     include_pi0_action = bool(getattr(cfg.env, "include_pi0_action", True))
     override_gripper = bool(getattr(cfg.env, "override_gripper", True))
     frs_candidate_bank = bool(getattr(cfg.env, "frs_candidate_bank", False))
@@ -442,10 +378,6 @@ def setup_training(
     pi0_checkpoint = getattr(cfg.env, "pi0_checkpoint", None)
     pi0_replan_steps = int(getattr(cfg.env, "pi0_replan_steps", 10))
     pi0_flow_steps = int(getattr(cfg.env, "pi0_flow_steps", 10))
-    # FRS flow-solver ("euler" default / "heun") + executed-latent shrink (1.0
-    # default = no-op). Opt-in; threaded like pi0_flow_steps.
-    frs_solver = str(getattr(cfg.env, "frs_solver", "euler"))
-    latent_shrink = float(getattr(cfg.env, "latent_shrink", 1.0))
     # FRS App. C.3 / Eq. 1 Gaussian-noise perturbation on the recovered noise.
     frs_noise_sigma = float(getattr(cfg.env, "frs_noise_sigma", 0.0))
     if frs_candidate_bank:
@@ -484,8 +416,6 @@ def setup_training(
         use_discrete_actions=use_discrete_actions,
         discrete_step_scale=discrete_step_scale,
         coarse_action_space=coarse_action_space,
-        discrete_small_step_ratio=discrete_small_step_ratio,
-        discrete_rotation_step_scale=discrete_rotation_step_scale,
         include_pi0_action=include_pi0_action,
         override_gripper=override_gripper,
         pi0_wrapper=pi0_wrapper,
@@ -493,8 +423,6 @@ def setup_training(
         pi0_flow_steps=pi0_flow_steps,
         frs_noise_sigma=frs_noise_sigma,
         frs_candidate_bank=frs_candidate_bank,
-        frs_solver=frs_solver,
-        latent_shrink=latent_shrink,
         pin_init_state_idx=pin_init_state_idx,
         pin_init_num_steps_wait=pin_init_num_steps_wait,
         vector_backend=str(

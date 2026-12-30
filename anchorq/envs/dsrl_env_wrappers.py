@@ -83,8 +83,6 @@ def setup_libero_env(
     use_discrete_actions: bool = False,
     discrete_step_scale: float = 0.5,
     coarse_action_space: str = "cardinal",
-    discrete_small_step_ratio: float = 0.5,
-    discrete_rotation_step_scale: Optional[float] = None,
     override_gripper: bool = True,
     include_pi0_action: bool = True,
     pi0_wrapper: Optional[Any] = None,
@@ -95,11 +93,6 @@ def setup_libero_env(
     # requires 0.0 so Q scores exactly the noise pi0 executes.
     frs_noise_sigma: float = 0.0,
     frs_candidate_bank: bool = False,
-    # FRS flow-solver ("euler" default / "heun") and executed-latent shrink
-    # (1.0 default = no-op). Threaded alongside pi0_flow_steps into the discrete
-    # wrapper. See DiscreteCardinalActionWrapper for semantics.
-    frs_solver: str = "euler",
-    latent_shrink: float = 1.0,
     # Overfit / demo-matching knob: if set, every env.reset() will additionally
     # call set_init_state(init_states[pin_init_state_idx]) so the sim always
     # starts from the same scene as the recorded demo. Also runs
@@ -280,13 +273,9 @@ def setup_libero_env(
                 flow_steps=pi0_flow_steps,
                 step_scale=discrete_step_scale,
                 coarse_action_space=coarse_action_space,
-                small_step_ratio=discrete_small_step_ratio,
-                rotation_step_scale=discrete_rotation_step_scale,
                 include_pi0_action=include_pi0_action,
                 override_gripper=override_gripper,
                 frs_noise_sigma=frs_noise_sigma,
-                frs_solver=frs_solver,
-                latent_shrink=latent_shrink,
             )
         if dinov2_model is not None:
             env = VectorDinoEmbeddingWrapper(
@@ -353,8 +342,6 @@ def setup_libero_env(
                     wrapped_env,
                     step_scale=discrete_step_scale,
                     coarse_action_space=coarse_action_space,
-                    small_step_ratio=discrete_small_step_ratio,
-                    rotation_step_scale=discrete_rotation_step_scale,
                     include_pi0_action=include_pi0_action,
                     override_gripper=override_gripper,
                     pi0_wrapper=pi0_wrapper,
@@ -362,8 +349,6 @@ def setup_libero_env(
                     flow_steps=pi0_flow_steps,
                     frs_noise_sigma=frs_noise_sigma,
                     frs_candidate_bank=frs_candidate_bank,
-                    frs_solver=frs_solver,
-                    latent_shrink=latent_shrink,
                 )
 
             if dinov2_model is not None:

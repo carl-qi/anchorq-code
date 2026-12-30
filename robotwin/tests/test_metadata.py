@@ -28,7 +28,7 @@ def _metadata(source_sha256: str = "source-a") -> dict:
         "protocol": {"name": "test", "sha256": "protocol-a"},
         "task_registry": {"sha256": "registry-a"},
         "runtime_lock": {"sha256": "lock-a"},
-        "evaluation": {"task": "handover_mic", "split": "pilot"},
+        "evaluation": {"task": "handover_mic", "split": "reproduction"},
         "sources": {
             "robotwin_git_revision": "robotwin-a",
             "checkpoint_git_revision": "checkpoint-a",

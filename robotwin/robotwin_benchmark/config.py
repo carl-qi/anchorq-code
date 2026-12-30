@@ -44,18 +44,6 @@ def _integer(value: Any, name: str, *, minimum: int = 0) -> int:
     return value
 
 
-def _probability(value: Any, name: str) -> float:
-    if isinstance(value, bool):
-        raise ConfigurationError(f"{name} must be numeric, got {value!r}")
-    try:
-        result = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ConfigurationError(f"{name} must be numeric, got {value!r}") from exc
-    if not 0.0 <= result <= 1.0:
-        raise ConfigurationError(f"{name} must be in [0, 1], got {value!r}")
-    return result
-
-
 def _boolean(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigurationError(f"{name} must be a boolean, got {value!r}")
@@ -122,23 +110,6 @@ class PolicyConfig:
 
 
 @dataclass(frozen=True)
-class ScreeningConfig:
-    pilot_episodes: int
-    confirmation_episodes: int
-    pilot_recheck_low: float
-    pilot_recheck_high: float
-
-
-@dataclass(frozen=True)
-class SelectionConfig:
-    task_count: int
-    success_low: float
-    success_high: float
-    preferred_low: float
-    preferred_high: float
-
-
-@dataclass(frozen=True)
 class ProtocolConfig:
     schema_version: int
     name: str
@@ -147,8 +118,6 @@ class ProtocolConfig:
     seeds: SeedConfig
     instructions: InstructionConfig
     policy: PolicyConfig
-    screening: ScreeningConfig
-    selection: SelectionConfig
     source_path: Path
 
     @classmethod
@@ -162,8 +131,6 @@ class ProtocolConfig:
         seeds_raw = _mapping(_required(raw, "seeds", "protocol"), "seeds")
         instructions_raw = _mapping(_required(raw, "instructions", "protocol"), "instructions")
         policy_raw = _mapping(_required(raw, "policy", "protocol"), "policy")
-        screening_raw = _mapping(_required(raw, "screening", "protocol"), "screening")
-        selection_raw = _mapping(_required(raw, "selection", "protocol"), "selection")
 
         task_config = _string(_required(simulator_raw, "task_config", "simulator"), "simulator.task_config")
         if task_config not in {"demo_clean", "demo_randomized"}:
@@ -172,15 +139,15 @@ class ProtocolConfig:
             )
 
         seed_mode = _string(_required(seeds_raw, "mode", "seeds"), "seeds.mode")
-        if seed_mode not in {"expert_success", "sequential"}:
-            raise ConfigurationError(f"seeds.mode must be expert_success or sequential, got {seed_mode!r}")
+        if seed_mode != "sequential":
+            raise ConfigurationError(f"seeds.mode must be sequential, got {seed_mode!r}")
         expert_prefilter = _boolean(
             _required(simulator_raw, "expert_prefilter", "simulator"),
             "simulator.expert_prefilter",
         )
-        if expert_prefilter != (seed_mode == "expert_success"):
+        if expert_prefilter:
             raise ConfigurationError(
-                "simulator.expert_prefilter must be true exactly when seeds.mode is expert_success"
+                "simulator.expert_prefilter must be false for the published suite"
             )
         use_task_step_limits = _boolean(
             _required(simulator_raw, "use_task_step_limits", "simulator"),
@@ -232,28 +199,6 @@ class ProtocolConfig:
                 "policy.noise_mode must be explicit_numpy or policy_rng, "
                 f"got {noise_mode!r}"
             )
-
-        success_low = _probability(_required(selection_raw, "success_low", "selection"), "selection.success_low")
-        success_high = _probability(_required(selection_raw, "success_high", "selection"), "selection.success_high")
-        preferred_low = _probability(_required(selection_raw, "preferred_low", "selection"), "selection.preferred_low")
-        preferred_high = _probability(
-            _required(selection_raw, "preferred_high", "selection"), "selection.preferred_high"
-        )
-        if not success_low < preferred_low < preferred_high < success_high:
-            raise ConfigurationError(
-                "Selection thresholds must satisfy success_low < preferred_low < preferred_high < success_high"
-            )
-
-        pilot_recheck_low = _probability(
-            _required(screening_raw, "pilot_recheck_low", "screening"),
-            "screening.pilot_recheck_low",
-        )
-        pilot_recheck_high = _probability(
-            _required(screening_raw, "pilot_recheck_high", "screening"),
-            "screening.pilot_recheck_high",
-        )
-        if pilot_recheck_low >= pilot_recheck_high:
-            raise ConfigurationError("screening.pilot_recheck_low must be below pilot_recheck_high")
 
         return cls(
             schema_version=1,
@@ -312,25 +257,6 @@ class ProtocolConfig:
                 allow_tf32=_boolean(
                     _required(policy_raw, "allow_tf32", "policy"), "policy.allow_tf32"
                 ),
-            ),
-            screening=ScreeningConfig(
-                pilot_episodes=_positive_int(
-                    _required(screening_raw, "pilot_episodes", "screening"),
-                    "screening.pilot_episodes",
-                ),
-                confirmation_episodes=_positive_int(
-                    _required(screening_raw, "confirmation_episodes", "screening"),
-                    "screening.confirmation_episodes",
-                ),
-                pilot_recheck_low=pilot_recheck_low,
-                pilot_recheck_high=pilot_recheck_high,
-            ),
-            selection=SelectionConfig(
-                task_count=_positive_int(_required(selection_raw, "task_count", "selection"), "selection.task_count"),
-                success_low=success_low,
-                success_high=success_high,
-                preferred_low=preferred_low,
-                preferred_high=preferred_high,
             ),
             source_path=source_path.resolve(),
         )

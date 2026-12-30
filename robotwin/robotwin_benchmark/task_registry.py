@@ -1,4 +1,4 @@
-"""Versioned RoboTwin task metadata used by screening and selection."""
+"""Task metadata for the six RoboTwin benchmark tasks."""
 
 from __future__ import annotations
 
@@ -6,35 +6,15 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import yaml
 
 from .config import ConfigurationError
 
-ALLOWED_STATUSES = {"excluded", "needs_validation", "supported"}
-ALLOWED_BIMANUAL_CLASSES = {"required", "likely", "not_required", "unreviewed"}
-BIMANUAL_PRIORITIES = {
-    "required": 3,
-    "likely": 2,
-    "not_required": 1,
-    "unreviewed": 0,
-}
-
-
 @dataclass(frozen=True)
 class TaskSpec:
     name: str
     step_limit: int
-    status: str
-    bimanual_class: str
-    bimanual_priority: int
-    published_easy_success: float | None
-    note: str | None = None
-
-    @property
-    def screenable(self) -> bool:
-        return self.status != "excluded"
 
 
 class TaskRegistry:
@@ -49,71 +29,11 @@ class TaskRegistry:
         except KeyError as exc:
             raise ConfigurationError(f"Unknown RoboTwin task {name!r}") from exc
 
-    def names(self, include_excluded: bool = False) -> list[str]:
-        return [name for name, task in self.tasks.items() if include_excluded or task.screenable]
-
-    def resolve(
-        self,
-        requested: Iterable[str] | None,
-        *,
-        include_excluded: bool = False,
-    ) -> list[TaskSpec]:
-        if requested is None:
-            return [self.tasks[name] for name in self.names(include_excluded=include_excluded)]
-        resolved = []
-        seen = set()
-        for name in requested:
-            if name in seen:
-                raise ConfigurationError(f"Task {name!r} was requested more than once")
-            seen.add(name)
-            task = self[name]
-            if not include_excluded and not task.screenable:
-                raise ConfigurationError(f"Task {name!r} is excluded: {task.note or 'no reason recorded'}")
-            resolved.append(task)
-        return resolved
-
-
-def _parse_task(name: str, raw: dict[str, Any]) -> TaskSpec:
-    status = str(raw.get("status", "supported"))
-    if status not in ALLOWED_STATUSES:
-        raise ConfigurationError(f"Task {name}: unsupported status {status!r}")
-
-    bimanual_class = str(raw.get("bimanual_class", "unreviewed"))
-    if bimanual_class not in ALLOWED_BIMANUAL_CLASSES:
-        raise ConfigurationError(f"Task {name}: invalid bimanual_class {bimanual_class!r}")
-
-    step_limit = raw.get("step_limit")
-    if isinstance(step_limit, bool) or not isinstance(step_limit, int) or step_limit <= 0:
-        raise ConfigurationError(f"Task {name}: step_limit must be a positive integer")
-
-    priority = raw.get("bimanual_priority", 0)
-    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 3:
-        raise ConfigurationError(f"Task {name}: bimanual_priority must be an integer in [0, 3]")
-
-    expected_priority = BIMANUAL_PRIORITIES[bimanual_class]
-    if priority != expected_priority:
-        raise ConfigurationError(
-            f"Task {name}: bimanual_class {bimanual_class!r} requires priority {expected_priority}, got {priority}"
-        )
-
-    published = raw.get("published_easy_success")
-    if published is not None:
-        if isinstance(published, bool):
-            raise ConfigurationError(f"Task {name}: published_easy_success must be numeric")
-        published = float(published)
-        if not 0.0 <= published <= 1.0:
-            raise ConfigurationError(f"Task {name}: published_easy_success must be in [0, 1]")
-
-    note = raw.get("note")
-    return TaskSpec(
-        name=name,
-        step_limit=step_limit,
-        status=status,
-        bimanual_class=bimanual_class,
-        bimanual_priority=priority,
-        published_easy_success=published,
-        note=str(note) if note is not None else None,
-    )
+    def resolve(self, requested: Iterable[str] | None) -> list[TaskSpec]:
+        names = list(self.tasks if requested is None else requested)
+        if len(set(names)) != len(names):
+            raise ConfigurationError("A task was requested more than once")
+        return [self[name] for name in names]
 
 
 def load_task_registry(path: str | Path) -> TaskRegistry:
@@ -135,7 +55,10 @@ def load_task_registry(path: str | Path) -> TaskRegistry:
     for name, task_raw in tasks_raw.items():
         if not isinstance(name, str) or not isinstance(task_raw, dict):
             raise ConfigurationError("Task registry entries must map task names to mappings")
-        tasks[name] = _parse_task(name, task_raw)
-    if len(tasks) != 50:
-        raise ConfigurationError(f"Expected 50 RoboTwin tasks, found {len(tasks)}")
+        limit = task_raw.get("step_limit")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ConfigurationError(f"Task {name}: step_limit must be a positive integer")
+        tasks[name] = TaskSpec(name, limit)
+    if not tasks:
+        raise ConfigurationError("The task registry is empty")
     return TaskRegistry(tasks, source_path, revision)
