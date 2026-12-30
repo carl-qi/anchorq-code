@@ -92,22 +92,15 @@ act; R resets the episode.
 
 ### LIBERO tables
 
-The launcher prints the export commands for each method. A table cell requires
-one run for each task and each of seeds 0–3. Each run is linearly interpolated
-between its measured evaluations at the requested budget. The table reports the
-mean and sample standard error of the four seed averages. Missing coverage
-leaves the cell empty. Zero-shot uses its measured success rate at both budgets.
-Both exporters include the source run ID and flag repeated attempts. Re-export
-older CSVs that omit run IDs before making a table.
-
 ```bash
-# from W&B
 python scripts/export_wandb_curves.py ENTITY/anchorq --group anchorq_libero15 --suite libero15 --method anchorq
 python scripts/export_wandb_curves.py ENTITY/anchorq --group pi05_zeroshot_libero15 --suite libero15 \
     --method pi05_zeroshot --kind constant
-# or from the run directories
-python scripts/export_local_curves.py outputs/reproduce --group anchorq_libero15 --suite libero15 --method anchorq
+python scripts/paper_tables.py --curves-dir results/my_curves
+```
 
+```bash
+python scripts/export_local_curves.py outputs/reproduce --group anchorq_libero15 --suite libero15 --method anchorq
 python scripts/paper_tables.py --curves-dir results/my_curves
 ```
 
