@@ -1,9 +1,9 @@
 # AnchorQ: Sample-Efficient Reinforcement Learning for Policy Improvement via Flow-Reversed Action Anchors
 
 Carl Qi, Weijun Dong, Xiaojie Wang, Peiyi Chen, Rahul Sajnani, Mingyuan Zhang,
-Amy Zhang, Jose Barreiros, Manikantan Nambi, Lillian J. Ratliff<sup>*</sup>, and Dylan Randle<sup>*</sup>
+Amy Zhang, Jose Barreiros, Manikantan Nambi, Lillian J. Ratliff\*, and Dylan Randle\*
 
-<sup>*</sup>Equal advising.
+\* Equal advising.
 
 [Paper (arXiv:2610.22852)](https://arxiv.org/abs/2610.22852) | [Project page](https://anchorq-rl.com/)
 
